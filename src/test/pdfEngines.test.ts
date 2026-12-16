@@ -10,6 +10,7 @@ import {
   runSplitPdf,
 } from '../engines/organizeEngine';
 import { runApplyOverlays, runPageNumbers, runWatermark } from '../engines/editEngine';
+import { parsePptxToSlides, runPptToPdf } from '../engines/pptEngine';
 import { runProtectPdf, runScrubMetadata } from '../engines/securityEngine';
 import type {
   ExtractedTextBlock,
@@ -80,6 +81,9 @@ const BASE_SETTINGS: ToolSettings = {
   officeHtmlContent: '',
   officeMarkdownContent: '',
   officePageSize: 'a4',
+  pdfToPptMode: 'visual',
+  pdfToPptDpiScale: 2,
+  pptPdfQuality: 'high',
 };
 
 async function makeFixture(): Promise<{ file: LoadedPdfFile; pages: PageItem[] }> {
@@ -105,11 +109,11 @@ async function makeFixture(): Promise<{ file: LoadedPdfFile; pages: PageItem[] }
 }
 
 describe('Tool catalog & helpers', () => {
-  it('registers all 20 unique tools across 5 categories', () => {
+  it('registers all 22 unique tools across 5 categories', () => {
     expect(CATEGORIES).toHaveLength(5);
-    expect(TOOLS).toHaveLength(20);
+    expect(TOOLS).toHaveLength(22);
     const ids = new Set(TOOLS.map((t) => t.id));
-    expect(ids.size).toBe(20);
+    expect(ids.size).toBe(22);
   });
 
   it('parses page ranges and split groups accurately', () => {
@@ -274,5 +278,45 @@ describe('PDF processing engines', () => {
 
     const protectedOut = await runProtectPdf([file], pages, BASE_SETTINGS);
     await expect(PDFDocument.load(protectedOut.bytes!)).rejects.toThrow();
+  });
+
+  it('rejects legacy .ppt cleanly and builds multi-page PDF from rendered slides', async () => {
+    await expect(parsePptxToSlides('deck.ppt', new Uint8Array([1, 2, 3]))).rejects.toThrow(
+      /Legacy binary \.ppt/
+    );
+
+    // 1x1 valid PNG bytes
+    const pngBase64 =
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
+    const bin = atob(pngBase64);
+    const pngBytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) pngBytes[i] = bin.charCodeAt(i);
+
+    const out = await runPptToPdf(
+      [
+        {
+          id: 's1',
+          slideNumber: 1,
+          widthPt: 960,
+          heightPt: 540,
+          previewDataUrl: `data:image/png;base64,${pngBase64}`,
+          pngBytes,
+        },
+        {
+          id: 's2',
+          slideNumber: 2,
+          widthPt: 960,
+          heightPt: 540,
+          previewDataUrl: `data:image/png;base64,${pngBase64}`,
+          pngBytes,
+        },
+      ],
+      'deck.pptx',
+      BASE_SETTINGS
+    );
+    expect(out.isPdf).toBe(true);
+    expect(out.filename).toBe('deck.pdf');
+    const outDoc = await PDFDocument.load(out.bytes!);
+    expect(outDoc.getPageCount()).toBe(2);
   });
 });

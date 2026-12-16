@@ -39,6 +39,10 @@ export function HomeDirectory({
     setShareModalOpen,
     files,
     imageQueue,
+    pptSourceName,
+    pptSourceSize,
+    pptSlides,
+    pptLegacyWarning,
     loadFiles,
     loadSamplePdf,
     clearWorkspace,
@@ -76,9 +80,12 @@ export function HomeDirectory({
     }
   };
 
-  const hasLoadedFiles = files.length > 0 || imageQueue.length > 0;
+  const hasPptLoaded = pptSlides.length > 0 || Boolean(pptLegacyWarning);
+  const hasLoadedFiles = files.length > 0 || imageQueue.length > 0 || hasPptLoaded;
   const loadedSummary =
-    files.length > 0
+    hasPptLoaded
+      ? `${pptSourceName} (${pptLegacyWarning ? 'Legacy .ppt notice' : `${pptSlides.length} slides • ${formatBytes(pptSourceSize)}`})`
+      : files.length > 0
       ? files.length === 1
         ? `${files[0].name} (${formatBytes(files[0].size)})`
         : `${files.length} PDFs (${formatBytes(files.reduce((a, f) => a + f.size, 0))})`
@@ -115,7 +122,7 @@ export function HomeDirectory({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search 20 tools..."
+            placeholder={`Search ${TOOLS.length} tools...`}
             className="w-full min-h-[40px] md:min-h-0 pl-8 pr-8 py-1.5 text-xs rounded-lg surface-elevated border border-subtle focus:outline-none focus:border-strong text-primary placeholder:text-muted transition-colors"
           />
           {searchQuery && (
@@ -170,7 +177,7 @@ export function HomeDirectory({
                   : 'surface-panel border-subtle text-secondary hover:text-primary hover:border-strong'
               }`}
             >
-              All (20)
+              All ({TOOLS.length})
             </button>
             {ORDERED_CATEGORY_VISUALS.map((cat) => {
               const active = categoryFilter === cat.id;
@@ -199,9 +206,19 @@ export function HomeDirectory({
               <span className="text-primary font-medium truncate max-w-[260px]">
                 {loadedSummary}
               </span>
-              <span className="hidden sm:inline text-secondary">
-                — pick a tool below
-              </span>
+              {hasPptLoaded ? (
+                <button
+                  type="button"
+                  onClick={() => onSelectTool('ppt-to-pdf')}
+                  className="font-semibold text-[#06B6D4] hover:underline shrink-0"
+                >
+                  Open PPT to PDF →
+                </button>
+              ) : (
+                <span className="hidden sm:inline text-secondary">
+                  — pick a tool below
+                </span>
+              )}
               <button
                 type="button"
                 onClick={clearWorkspace}
@@ -215,13 +232,13 @@ export function HomeDirectory({
             <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl surface-panel border border-dashed border-strong text-xs">
               <FileUp className="w-3.5 h-3.5 text-secondary shrink-0" />
               <span className="hidden sm:inline text-secondary">
-                Drop PDF / image anywhere or
+                Drop PDF / PPTX / image anywhere or
               </span>
               <button
                 type="button"
                 onClick={() =>
                   onOpenFilePicker(
-                    '.pdf,image/jpeg,image/png,image/webp,.docx,.md,.html',
+                    '.pdf,.pptx,.ppt,image/jpeg,image/png,image/webp,.docx,.md,.html',
                     true
                   )
                 }
@@ -263,12 +280,17 @@ export function HomeDirectory({
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2 md:gap-3 flex-1 content-start">
             {filteredTools.map((tool) => {
               const visual = CATEGORY_VISUALS[tool.category];
+              const isHighlightedPpt = hasPptLoaded && tool.id === 'ppt-to-pdf';
               return (
                 <button
                   key={tool.id}
                   type="button"
                   onClick={() => onSelectTool(tool.id)}
-                  className={`group rounded-xl surface-panel border border-subtle ${visual.hoverBorderClass} p-2.5 md:p-3.5 text-left flex flex-col justify-between gap-2 md:gap-3 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xl cursor-pointer`}
+                  className={`group rounded-xl surface-panel border ${
+                    isHighlightedPpt
+                      ? 'border-[#06B6D4] ring-2 ring-[#06B6D4]/30'
+                      : `border-subtle ${visual.hoverBorderClass}`
+                  } p-2.5 md:p-3.5 text-left flex flex-col justify-between gap-2 md:gap-3 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xl cursor-pointer`}
                 >
                   <div className="flex items-start justify-between gap-1.5 md:gap-2">
                     <div

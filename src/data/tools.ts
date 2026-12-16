@@ -252,6 +252,24 @@ export const TOOLS: ToolMeta[] = [
     multiple: false,
     workspaceMode: 'office',
   },
+  {
+    id: 'pdf-to-ppt',
+    name: 'PDF to PPT',
+    shortDesc: 'Convert PDF pages into an editable .pptx deck',
+    category: 'convert',
+    accept: '.pdf,application/pdf',
+    multiple: false,
+    workspaceMode: 'grid',
+  },
+  {
+    id: 'ppt-to-pdf',
+    name: 'PPT to PDF',
+    shortDesc: 'Turn .pptx presentations into crisp, shareable PDFs',
+    category: 'convert',
+    accept: '.pptx,.ppt,application/vnd.openxmlformats-officedocument.presentationml.presentation,application/vnd.ms-powerpoint',
+    multiple: false,
+    workspaceMode: 'ppt-preview',
+  },
 ];
 
 export const TOOL_MAP: Record<ToolId, ToolMeta> = Object.fromEntries(

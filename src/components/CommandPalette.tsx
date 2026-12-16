@@ -80,7 +80,7 @@ export function CommandPalette({ onSelectTool }: CommandPaletteProps) {
                 setCommandPaletteOpen(false);
               }
             }}
-            placeholder="Jump to any of the 20 PDF tools..."
+            placeholder={`Jump to any of the ${TOOLS.length} PDF tools...`}
             className="flex-1 bg-transparent text-sm text-primary placeholder:text-muted focus:outline-none"
           />
           <button

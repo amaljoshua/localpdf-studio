@@ -20,7 +20,9 @@ export type ToolId =
   | 'scrub-metadata'
   | 'ocr'
   | 'pdf-to-text'
-  | 'office-to-pdf';
+  | 'office-to-pdf'
+  | 'pdf-to-ppt'
+  | 'ppt-to-pdf';
 
 export interface ToolMeta {
   id: ToolId;
@@ -29,7 +31,16 @@ export interface ToolMeta {
   category: ToolCategory;
   accept: string;
   multiple?: boolean;
-  workspaceMode: 'grid' | 'canvas' | 'images' | 'office' | 'text-result';
+  workspaceMode: 'grid' | 'canvas' | 'images' | 'office' | 'text-result' | 'ppt-preview';
+}
+
+export interface RenderedPptSlide {
+  id: string;
+  slideNumber: number;
+  widthPt: number;
+  heightPt: number;
+  previewDataUrl: string;
+  pngBytes: Uint8Array;
 }
 
 export interface CropMargins {
@@ -320,4 +331,9 @@ export interface ToolSettings {
   officeHtmlContent: string;
   officeMarkdownContent: string;
   officePageSize: 'a4' | 'letter';
+
+  // PDF to PPT & PPT to PDF
+  pdfToPptMode: 'visual' | 'editable';
+  pdfToPptDpiScale: number; // 2 | 2.5 | 3
+  pptPdfQuality: 'high' | 'compact';
 }

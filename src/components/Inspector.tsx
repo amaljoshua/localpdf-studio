@@ -47,6 +47,7 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
     selectAllPages,
     clearPageSelection,
     imageQueue,
+    pptSlides,
     overlays,
     extractedTextBlocks,
     selectedEditElement,
@@ -103,6 +104,8 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
       ? true
       : activeTool === 'images-to-pdf'
       ? imageQueue.length > 0
+      : activeTool === 'ppt-to-pdf'
+      ? pptSlides.length > 0
       : files.length > 0;
 
   const ctaLabel =
@@ -1383,6 +1386,92 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
             </p>
           </div>
         )}
+
+        {activeTool === 'pdf-to-ppt' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Conversion Mode</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['visual', 'Visual Slide'],
+                    ['editable', 'Editable Text'],
+                  ] as const
+                ).map(([mode, label]) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    onClick={() => updateSettings({ pdfToPptMode: mode })}
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-colors ${
+                      settings.pdfToPptMode === mode
+                        ? 'bg-[#06B6D4]/15 border-[#06B6D4] text-[#06B6D4]'
+                        : 'surface-elevated border-subtle text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Slide DPI Scale</label>
+              <select
+                value={settings.pdfToPptDpiScale}
+                onChange={(e) =>
+                  updateSettings({ pdfToPptDpiScale: parseFloat(e.target.value) })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value={2}>2x (144 DPI — Recommended)</option>
+                <option value={2.5}>2.5x (180 DPI — High)</option>
+                <option value={3}>3x (216 DPI — Ultra Sharp)</option>
+              </select>
+            </div>
+
+            <p className="text-[11px] text-muted leading-relaxed">
+              {settings.pdfToPptMode === 'editable'
+                ? 'Extracts text blocks as native PowerPoint text boxes while preserving background graphics.'
+                : 'Places high-DPI full-bleed page renders onto matching-aspect-ratio slides so layouts stay exact.'}
+            </p>
+          </div>
+        )}
+
+        {activeTool === 'ppt-to-pdf' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">PDF Quality</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(
+                  [
+                    ['high', 'Crisp PNG'],
+                    ['compact', 'Compact JPG'],
+                  ] as const
+                ).map(([q, label]) => (
+                  <button
+                    key={q}
+                    type="button"
+                    onClick={() => updateSettings({ pptPdfQuality: q })}
+                    className={`py-1.5 px-2 rounded-lg border text-[11px] font-medium transition-colors ${
+                      settings.pptPdfQuality === q
+                        ? 'bg-[#06B6D4]/15 border-[#06B6D4] text-[#06B6D4]'
+                        : 'surface-elevated border-subtle text-secondary hover:text-primary'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <div className="p-2.5 rounded-lg surface-elevated border border-subtle text-[11px] text-secondary">
+              Parsed slides ready: <strong className="text-primary">{pptSlides.length}</strong>
+            </div>
+            <p className="text-[11px] text-muted leading-relaxed">
+              Parses `.pptx` XML, theme colors, shapes, tables, and embedded media
+              100% locally in your browser.
+            </p>
+          </div>
+        )}
       </div>
   );
 
@@ -1456,7 +1545,12 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
                   onChange={(e) => setChainTarget(e.target.value as ToolId)}
                   className="flex-1 px-2 py-1 rounded-md surface-panel border border-subtle text-[11px] text-primary"
                 >
-                  {TOOLS.filter((t) => t.id !== 'images-to-pdf' && t.id !== 'office-to-pdf').map(
+                  {TOOLS.filter(
+                    (t) =>
+                      t.id !== 'images-to-pdf' &&
+                      t.id !== 'office-to-pdf' &&
+                      t.id !== 'ppt-to-pdf'
+                  ).map(
                     (t) => (
                       <option key={t.id} value={t.id}>
                         {t.name}

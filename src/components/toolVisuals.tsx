@@ -16,6 +16,7 @@ import {
   Lock,
   Minimize2,
   PenTool,
+  Presentation,
   ScanText,
   Scissors,
   ShieldOff,
@@ -116,4 +117,6 @@ export const TOOL_ICONS: Record<ToolId, ReactNode> = {
   ocr: <ScanText className="w-4 h-4" />,
   'pdf-to-text': <FileCode2 className="w-4 h-4" />,
   'office-to-pdf': <FileSpreadsheet className="w-4 h-4" />,
+  'pdf-to-ppt': <Presentation className="w-4 h-4" />,
+  'ppt-to-pdf': <Presentation className="w-4 h-4" />,
 };

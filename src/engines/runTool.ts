@@ -6,6 +6,7 @@ import type {
   PageItem,
   PageOverlay,
   ProcessedOutput,
+  RenderedPptSlide,
   ToolId,
   ToolSettings,
 } from '../types/pdf';
@@ -32,6 +33,7 @@ import {
   runUnlockPdf,
 } from './securityEngine';
 import { runOcrPdf, runOfficeToPdf, runPdfToText } from './convertEngine';
+import { runPdfToPpt, runPptToPdf } from './pptEngine';
 
 export interface RunToolInput {
   toolId: ToolId;
@@ -42,6 +44,8 @@ export interface RunToolInput {
   imageQueue: LoadedImageFile[];
   overlays: Record<string, PageOverlay[]>;
   extractedTextBlocks?: Record<string, ExtractedTextBlock[]>;
+  pptSlides?: RenderedPptSlide[];
+  pptSourceName?: string;
   settings: ToolSettings;
   onProgress?: (pct: number, msg: string) => void;
 }
@@ -56,6 +60,8 @@ export async function executeTool(input: RunToolInput): Promise<ProcessedOutput>
     imageQueue,
     overlays,
     extractedTextBlocks,
+    pptSlides = [],
+    pptSourceName = 'presentation.pptx',
     settings,
     onProgress,
   } = input;
@@ -121,6 +127,12 @@ export async function executeTool(input: RunToolInput): Promise<ProcessedOutput>
 
     case 'office-to-pdf':
       return runOfficeToPdf(settings, onProgress);
+
+    case 'pdf-to-ppt':
+      return runPdfToPpt(files, pages, settings, onProgress);
+
+    case 'ppt-to-pdf':
+      return runPptToPdf(pptSlides, pptSourceName, settings, onProgress);
   }
 }
 

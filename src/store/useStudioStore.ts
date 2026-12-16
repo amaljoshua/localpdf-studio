@@ -7,6 +7,7 @@ import type {
   PageItem,
   PageOverlay,
   ProcessedOutput,
+  RenderedPptSlide,
   ToolCategory,
   ToolId,
   ToolSettings,
@@ -15,6 +16,7 @@ import { uid } from '../utils/format';
 import { generateThumbnails, inspectPdfBytes } from '../utils/pdfjs';
 import { createSamplePdfBytes } from '../utils/samplePdf';
 import { convertDocxBufferToHtml } from '../engines/convertEngine';
+import { parsePptxToSlides } from '../engines/pptEngine';
 import { downloadOutput, executeTool } from '../engines/runTool';
 
 interface HistorySnapshot {
@@ -100,6 +102,10 @@ const DEFAULT_SETTINGS: ToolSettings = {
   officeMarkdownContent:
     '# Project Brief\n\nConverted **100% locally** in your browser via PDF Tools Grid.\n\n- Zero server uploads\n- Clean typography\n- Instant PDF export\n\n| Feature | Status |\n| --- | --- |\n| Offline Ready | Active |\n| Client Processing | 100% |',
   officePageSize: 'a4',
+
+  pdfToPptMode: 'visual',
+  pdfToPptDpiScale: 2,
+  pptPdfQuality: 'high',
 };
 
 interface StudioState {
@@ -115,6 +121,10 @@ interface StudioState {
   selectedPageIds: string[];
   activePageId: string | null;
   imageQueue: LoadedImageFile[];
+  pptSourceName: string;
+  pptSourceSize: number;
+  pptSlides: RenderedPptSlide[];
+  pptLegacyWarning: string | null;
   overlays: Record<string, PageOverlay[]>;
   extractedTextBlocks: Record<string, ExtractedTextBlock[]>;
   selectedEditElement: { kind: 'text-block' | 'overlay'; id: string } | null;
@@ -229,6 +239,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   selectedPageIds: [],
   activePageId: null,
   imageQueue: [],
+  pptSourceName: '',
+  pptSourceSize: 0,
+  pptSlides: [],
+  pptLegacyWarning: null,
   overlays: {},
   extractedTextBlocks: {},
   selectedEditElement: null,
@@ -268,6 +282,10 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       selectedPageIds: [],
       activePageId: null,
       imageQueue: [],
+      pptSourceName: '',
+      pptSourceSize: 0,
+      pptSlides: [],
+      pptLegacyWarning: null,
       overlays: {},
       extractedTextBlocks: {},
       selectedEditElement: null,
@@ -297,6 +315,45 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       const officeFiles = incoming.filter((f) =>
         /\.(docx|md|markdown|html|htm|txt)$/i.test(f.name)
       );
+      const pptFiles = incoming.filter(
+        (f) =>
+          /\.(pptx|ppt)$/i.test(f.name) ||
+          f.type ===
+            'application/vnd.openxmlformats-officedocument.presentationml.presentation' ||
+          f.type === 'application/vnd.ms-powerpoint'
+      );
+
+      // Handle PowerPoint (.pptx / legacy .ppt)
+      if (pptFiles.length > 0 && pdfs.length === 0 && images.length === 0) {
+        const pptFile = pptFiles[0];
+        if (pptFile.name.toLowerCase().endsWith('.ppt')) {
+          set({
+            activeTool: 'ppt-to-pdf',
+            pptSourceName: pptFile.name,
+            pptSourceSize: pptFile.size,
+            pptSlides: [],
+            pptLegacyWarning:
+              'Legacy binary .ppt files are not supported in browser. Please open the presentation in PowerPoint, Keynote, or LibreOffice and save it as .pptx first.',
+            lastOutput: null,
+            processing: { active: false, progress: 0, message: '' },
+          });
+          return;
+        }
+        const bytes = new Uint8Array(await pptFile.arrayBuffer());
+        const slides = await parsePptxToSlides(pptFile.name, bytes, (progress, message) => {
+          set({ processing: { active: true, progress, message } });
+        });
+        set({
+          activeTool: 'ppt-to-pdf',
+          pptSourceName: pptFile.name,
+          pptSourceSize: pptFile.size,
+          pptSlides: slides,
+          pptLegacyWarning: null,
+          lastOutput: null,
+          processing: { active: false, progress: 0, message: '' },
+        });
+        return;
+      }
 
       // Handle Office / Markdown / HTML
       if (officeFiles.length > 0 && pdfs.length === 0 && images.length === 0) {
@@ -882,6 +939,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         imageQueue: state.imageQueue,
         overlays: state.overlays,
         extractedTextBlocks: state.extractedTextBlocks,
+        pptSlides: state.pptSlides,
+        pptSourceName: state.pptSourceName,
         settings: state.settings,
         onProgress: (progress, message) => {
           set({ processing: { active: true, progress, message } });

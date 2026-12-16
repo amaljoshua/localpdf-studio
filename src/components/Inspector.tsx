@@ -10,7 +10,7 @@ import {
   ShieldAlert,
 } from 'lucide-react';
 import { useState } from 'react';
-import { TOOLS, TOOL_MAP } from '../data/tools';
+import { CATEGORY_MAP, TOOLS, TOOL_MAP } from '../data/tools';
 import { downloadOutput } from '../engines/runTool';
 import { useStudioStore } from '../store/useStudioStore';
 import type { ToolId } from '../types/pdf';
@@ -58,6 +58,7 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
   const [chainTarget, setChainTarget] = useState<ToolId>('compress');
 
   const toolMeta = TOOL_MAP[activeTool];
+  const catMeta = CATEGORY_MAP[toolMeta.category];
   const activePages = pages.filter((p) => !p.deleted);
   const currentPage = activePages.find((p) => p.id === activePageId) ?? activePages[0];
   const currentOverlays = currentPage ? overlays[currentPage.id] ?? [] : [];
@@ -82,12 +83,14 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
       : 'Process & Download';
 
   return (
-    <aside className="w-full lg:w-[300px] shrink-0 border-t lg:border-t-0 lg:border-l border-subtle surface-panel flex flex-col overflow-hidden max-h-[42vh] lg:max-h-full">
-      <div className="px-4 py-2.5 border-b border-subtle flex items-center justify-between">
-        <span className="text-xs font-semibold uppercase tracking-wider text-muted">
-          Tool Inspector
+    <aside className="w-full lg:w-[296px] shrink-0 border-t lg:border-t-0 lg:border-l border-subtle surface-panel flex flex-col overflow-hidden max-h-[42vh] lg:max-h-full">
+      <div className="px-4 py-2.5 border-b border-subtle flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
+          Inspector
         </span>
-        <span className="text-[11px] font-medium text-indigo-400">
+        <span
+          className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border truncate ${catMeta.accentBg} ${catMeta.accentText} ${catMeta.accentBorder}`}
+        >
           {toolMeta.name}
         </span>
       </div>

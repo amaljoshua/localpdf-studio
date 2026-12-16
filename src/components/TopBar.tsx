@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import {
   FileText,
-  Menu,
+  LayoutGrid,
   Moon,
   Search,
   Share2,
@@ -41,20 +41,20 @@ export function TopBar({ onToggleMobileDock }: TopBarProps) {
   }, []);
 
   return (
-    <header className="h-12 shrink-0 border-b border-subtle surface-panel px-3 flex items-center justify-between gap-2 select-none z-20">
-      {/* Left: Brand + Offline Ready indicator */}
+    <header className="h-12 shrink-0 border-b border-subtle surface-panel px-3.5 flex items-center justify-between gap-3 select-none z-20">
+      {/* Left: Brand + Offline Status */}
       <div className="flex items-center gap-2.5 min-w-0">
         <button
           type="button"
           onClick={onToggleMobileDock}
-          className="lg:hidden p-1.5 rounded-md hover:bg-slate-500/15 text-secondary"
-          aria-label="Toggle tools dock"
+          className="lg:hidden p-1.5 rounded-lg surface-elevated border border-subtle text-primary"
+          aria-label="Toggle all 20 tools"
         >
-          <Menu className="w-4 h-4" />
+          <LayoutGrid className="w-4 h-4" />
         </button>
 
         <div className="flex items-center gap-2">
-          <div className="w-7 h-7 rounded-lg bg-indigo-500/15 border border-indigo-500/35 flex items-center justify-center">
+          <div className="w-7 h-7 rounded-lg bg-indigo-500/20 border border-indigo-400/40 flex items-center justify-center shadow-xs">
             <FileText className="w-4 h-4 text-indigo-400" />
           </div>
           <span className="font-semibold text-sm tracking-tight text-primary whitespace-nowrap">
@@ -63,7 +63,7 @@ export function TopBar({ onToggleMobileDock }: TopBarProps) {
         </div>
 
         <span
-          className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-medium px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20"
+          className="hidden sm:inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/35"
           title={isOnline ? 'App cached & ready to work offline' : 'Running offline'}
         >
           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
@@ -71,29 +71,29 @@ export function TopBar({ onToggleMobileDock }: TopBarProps) {
         </span>
       </div>
 
-      {/* Center: Quick Search + Category Pills */}
-      <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar">
+      {/* Center: Unified Command Search + Category Filter Pills */}
+      <div className="flex items-center gap-2 overflow-x-auto no-scrollbar">
         <button
           type="button"
           onClick={() => setCommandPaletteOpen(true)}
-          className="flex items-center gap-2 px-2.5 py-1 rounded-md surface-elevated border border-subtle hover:border-strong text-xs text-secondary transition-colors shrink-0"
+          className="flex items-center gap-2 px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-medium text-secondary hover:text-primary transition-colors shrink-0"
           title="Search all 20 tools (Ctrl/Cmd + K)"
         >
-          <Search className="w-3.5 h-3.5 text-muted" />
-          <span className="hidden md:inline">Find tool...</span>
-          <kbd className="hidden sm:inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-500/15 text-muted font-mono">
+          <Search className="w-3.5 h-3.5 text-indigo-400" />
+          <span className="hidden sm:inline">Search 20 tools...</span>
+          <kbd className="hidden md:inline-block text-[10px] px-1.5 py-0.5 rounded bg-slate-500/20 text-secondary font-mono">
             ⌘K
           </kbd>
         </button>
 
-        <div className="hidden xl:flex items-center gap-1 pl-1">
+        <div className="hidden lg:flex items-center gap-1 p-0.5 rounded-lg surface-elevated border border-subtle">
           <button
             type="button"
             onClick={() => setCategoryFilter('all')}
-            className={`px-2 py-1 rounded-md text-xs font-medium transition-colors ${
+            className={`px-2.5 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap ${
               categoryFilter === 'all'
-                ? 'bg-indigo-500/20 text-indigo-300 border border-indigo-500/35'
-                : 'text-secondary hover:bg-slate-500/10 border border-transparent'
+                ? 'bg-indigo-600 text-white shadow-xs'
+                : 'text-secondary hover:text-primary'
             }`}
           >
             All (20)
@@ -105,12 +105,13 @@ export function TopBar({ onToggleMobileDock }: TopBarProps) {
                 key={cat.id}
                 type="button"
                 onClick={() => setCategoryFilter(cat.id)}
-                className={`px-2 py-1 rounded-md text-xs font-medium transition-colors whitespace-nowrap ${
+                className={`px-2 py-1 rounded-md text-[11px] font-semibold transition-colors whitespace-nowrap flex items-center gap-1.5 ${
                   active
                     ? `${cat.accentBg} ${cat.accentText} border ${cat.accentBorder}`
-                    : 'text-secondary hover:bg-slate-500/10 border border-transparent'
+                    : 'text-secondary hover:text-primary border border-transparent'
                 }`}
               >
+                <span className={`w-1.5 h-1.5 rounded-full ${cat.dotColor}`} />
                 {cat.shortLabel}
               </button>
             );
@@ -118,20 +119,20 @@ export function TopBar({ onToggleMobileDock }: TopBarProps) {
         </div>
       </div>
 
-      {/* Right: Privacy Pill + Theme Toggle + Share */}
+      {/* Right: Privacy Pill + Theme Toggle + Share Tool */}
       <div className="flex items-center gap-2 shrink-0">
         <div
-          className="hidden md:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25 text-emerald-400 text-[11px] font-medium"
+          className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[11px] font-semibold"
           title="All PDF processing runs locally in your browser. Zero bytes are uploaded."
         >
-          <ShieldCheck className="w-3.5 h-3.5" />
+          <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
           <span>100% Local • 0 Bytes Uploaded</span>
         </div>
 
         <button
           type="button"
           onClick={toggleTheme}
-          className="p-1.5 rounded-md surface-elevated border border-subtle hover:border-strong text-secondary hover:text-primary transition-colors"
+          className="p-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-secondary hover:text-primary transition-colors"
           aria-label="Toggle color theme"
           title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
         >
@@ -141,7 +142,7 @@ export function TopBar({ onToggleMobileDock }: TopBarProps) {
         <button
           type="button"
           onClick={() => setShareModalOpen(true)}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium transition-colors"
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-semibold transition-colors shadow-xs"
         >
           <Share2 className="w-3.5 h-3.5" />
           <span className="hidden sm:inline">Share Tool</span>

@@ -56,86 +56,85 @@ interface ToolDockProps {
 }
 
 export function ToolDock({ mobileOpen, onCloseMobile }: ToolDockProps) {
-  const { activeTool, setActiveTool, categoryFilter, searchQuery, setSearchQuery } =
-    useStudioStore();
+  const { activeTool, setActiveTool, categoryFilter } = useStudioStore();
 
-  const normalizedQuery = searchQuery.trim().toLowerCase();
+  const visibleCategories = CATEGORIES.filter(
+    (cat) => categoryFilter === 'all' || categoryFilter === cat.id
+  );
 
   const dockContent = (
-    <aside className="w-[272px] shrink-0 h-full border-r border-subtle surface-panel flex flex-col overflow-hidden">
-      <div className="px-3 py-2 border-b border-subtle flex items-center justify-between gap-2">
-        <input
-          type="text"
-          value={searchQuery}
-          onChange={(e) => setSearchQuery(e.target.value)}
-          placeholder="Filter 20 tools..."
-          className="w-full px-2.5 py-1 text-xs rounded-md surface-elevated border border-subtle focus:outline-none focus:border-indigo-500 text-primary placeholder:text-muted"
-        />
-        {searchQuery && (
-          <button
-            type="button"
-            onClick={() => setSearchQuery('')}
-            className="p-1 text-muted hover:text-primary"
-            aria-label="Clear filter"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
-        )}
+    <aside className="w-[380px] xl:w-[412px] max-w-[92vw] shrink-0 h-full border-r border-subtle surface-app p-2.5 flex flex-col gap-2 overflow-y-auto lg:overflow-hidden">
+      {/* Mobile drawer header */}
+      <div className="flex lg:hidden items-center justify-between px-1 pb-1 border-b border-subtle">
+        <span className="text-xs font-semibold text-primary">All 20 PDF Tools</span>
+        <button
+          type="button"
+          onClick={onCloseMobile}
+          className="p-1 rounded-md text-secondary hover:text-primary"
+          aria-label="Close tools drawer"
+        >
+          <X className="w-4 h-4" />
+        </button>
       </div>
 
-      <div className="flex-1 overflow-y-auto px-2 py-2 space-y-2.5">
-        {CATEGORIES.filter(
-          (cat) => categoryFilter === 'all' || categoryFilter === cat.id
-        ).map((cat) => {
-          const catTools = TOOLS.filter((t) => {
-            if (t.category !== cat.id) return false;
-            if (!normalizedQuery) return true;
-            return (
-              t.name.toLowerCase().includes(normalizedQuery) ||
-              t.shortDesc.toLowerCase().includes(normalizedQuery)
-            );
-          });
-
-          if (catTools.length === 0) return null;
-
+      {/* Compact 2-Column Bento Cards: All 20 tools visible without vertical scrolling */}
+      <div className="flex-1 min-h-0 flex flex-col justify-between gap-2">
+        {visibleCategories.map((cat) => {
+          const catTools = TOOLS.filter((t) => t.category === cat.id);
           return (
-            <div key={cat.id} className="space-y-0.5">
-              <div className="flex items-center gap-1.5 px-2 py-0.5">
-                <span className={`w-1.5 h-1.5 rounded-full ${cat.dotColor}`} />
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-muted">
-                  {cat.label}
+            <section
+              key={cat.id}
+              className="rounded-xl surface-panel border border-subtle p-2 flex flex-col gap-1.5 shadow-xs"
+            >
+              <div className="flex items-center justify-between px-0.5">
+                <div className="flex items-center gap-1.5">
+                  <span className={`w-2 h-2 rounded-full ${cat.dotColor}`} />
+                  <h2 className="text-[10.5px] font-bold uppercase tracking-wider text-primary">
+                    {cat.label}
+                  </h2>
+                </div>
+                <span
+                  className={`text-[10px] font-semibold px-1.5 py-0.5 rounded-full border ${cat.accentBg} ${cat.accentText} ${cat.accentBorder}`}
+                >
+                  {cat.shortLabel} • {catTools.length}
                 </span>
               </div>
 
-              {catTools.map((tool) => {
-                const isActive = activeTool === tool.id;
-                return (
-                  <button
-                    key={tool.id}
-                    type="button"
-                    onClick={() => {
-                      setActiveTool(tool.id);
-                      onCloseMobile();
-                    }}
-                    className={`w-full text-left px-2 py-1.5 rounded-md flex items-center gap-2 transition-all group border ${
-                      isActive
-                        ? `${cat.accentBg} ${cat.accentBorder} ${cat.accentText} font-medium`
-                        : 'border-transparent hover:bg-slate-500/10 text-secondary hover:text-primary'
-                    }`}
-                    title={tool.shortDesc}
-                  >
-                    <span
-                      className={`shrink-0 ${
-                        isActive ? cat.accentText : 'text-muted group-hover:text-secondary'
+              <div className="grid grid-cols-2 gap-1.5">
+                {catTools.map((tool) => {
+                  const isActive = activeTool === tool.id;
+                  return (
+                    <button
+                      key={tool.id}
+                      type="button"
+                      onClick={() => {
+                        setActiveTool(tool.id);
+                        onCloseMobile();
+                      }}
+                      title={tool.shortDesc}
+                      className={`px-2 py-1.5 rounded-lg flex items-center gap-2 border text-left transition-all group ${
+                        isActive
+                          ? `${cat.accentBg} ${cat.accentBorder} text-primary shadow-sm ring-1 ring-inset ring-white/10`
+                          : 'surface-elevated/60 border-subtle hover:border-strong hover:surface-elevated text-secondary hover:text-primary'
                       }`}
                     >
-                      {TOOL_ICONS[tool.id]}
-                    </span>
-                    <span className="text-xs truncate">{tool.name}</span>
-                  </button>
-                );
-              })}
-            </div>
+                      <span
+                        className={`w-5 h-5 rounded-md flex items-center justify-center shrink-0 ${
+                          isActive
+                            ? `${cat.accentBg} ${cat.accentText}`
+                            : 'bg-slate-500/15 text-muted group-hover:text-primary'
+                        }`}
+                      >
+                        {TOOL_ICONS[tool.id]}
+                      </span>
+                      <span className="text-[11.5px] font-medium leading-tight truncate">
+                        {tool.name}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
           );
         })}
       </div>
@@ -144,14 +143,14 @@ export function ToolDock({ mobileOpen, onCloseMobile }: ToolDockProps) {
 
   return (
     <>
-      {/* Desktop persistent dock */}
+      {/* Desktop persistent 2-column bento dock */}
       <div className="hidden lg:block h-full">{dockContent}</div>
 
       {/* Mobile slide-over drawer */}
       {mobileOpen && (
         <div className="lg:hidden fixed inset-0 z-40 flex">
           <div
-            className="fixed inset-0 bg-black/50 backdrop-blur-xs"
+            className="fixed inset-0 bg-black/65 backdrop-blur-xs"
             onClick={onCloseMobile}
           />
           <div className="relative z-50 h-full">{dockContent}</div>

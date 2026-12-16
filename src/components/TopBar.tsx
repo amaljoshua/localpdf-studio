@@ -16,13 +16,13 @@ export function TopBar({ onBackToHome }: TopBarProps) {
     ];
 
   return (
-    <header className="h-14 shrink-0 border-b border-subtle surface-panel px-4 sm:px-6 flex items-center justify-between gap-3 select-none z-20">
+    <header className="h-12 md:h-14 shrink-0 border-b border-subtle surface-panel px-2.5 sm:px-6 flex items-center justify-between gap-2 md:gap-3 select-none z-20">
       {/* Left: Back to Home + Logo + Quick Tool-Switcher Dropdown */}
-      <div className="flex items-center gap-2.5 min-w-0">
+      <div className="flex items-center gap-2 md:gap-2.5 min-w-0">
         <button
           type="button"
           onClick={onBackToHome}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-semibold text-primary transition-colors shrink-0"
+          className="min-h-[40px] md:min-h-0 inline-flex items-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-semibold text-primary transition-colors shrink-0"
         >
           <ArrowLeft className="w-3.5 h-3.5" />
           <span>All Tools</span>
@@ -33,7 +33,7 @@ export function TopBar({ onBackToHome }: TopBarProps) {
             <FileText className="w-3.5 h-3.5 text-[#10B981]" />
           </div>
           <span className="font-bold text-sm tracking-tight text-primary whitespace-nowrap">
-            LocalPDF Studio
+            PDF Tools Grid
           </span>
         </div>
 
@@ -48,7 +48,7 @@ export function TopBar({ onBackToHome }: TopBarProps) {
             value={activeTool}
             onChange={(e) => setActiveTool(e.target.value as ToolId)}
             aria-label="Switch active PDF tool"
-            className="px-2.5 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong focus:outline-none focus:border-strong text-xs font-semibold text-primary max-w-[200px] sm:max-w-[240px] cursor-pointer"
+            className="min-h-[40px] md:min-h-0 px-2 md:px-2.5 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong focus:outline-none focus:border-strong text-xs font-semibold text-primary max-w-[165px] sm:max-w-[240px] cursor-pointer"
           >
             {ORDERED_CATEGORY_VISUALS.map((cat) => (
               <optgroup key={cat.id} label={cat.label}>
@@ -73,7 +73,7 @@ export function TopBar({ onBackToHome }: TopBarProps) {
         <button
           type="button"
           onClick={toggleTheme}
-          className="p-2 rounded-lg surface-elevated border border-subtle hover:border-strong text-secondary hover:text-primary transition-colors"
+          className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-2 rounded-lg surface-elevated border border-subtle hover:border-strong text-secondary hover:text-primary transition-colors flex items-center justify-center"
           aria-label="Toggle color theme"
           title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
         >

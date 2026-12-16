@@ -6,11 +6,11 @@ import { PDFDocument, StandardFonts, rgb } from 'pdf-lib';
  */
 export async function createSamplePdfBytes(): Promise<Uint8Array> {
   const doc = await PDFDocument.create();
-  doc.setTitle('LocalPDF Studio — Sample Document');
-  doc.setAuthor('LocalPDF Studio');
+  doc.setTitle('PDF Tools Grid — Sample Document');
+  doc.setAuthor('PDF Tools Grid');
   doc.setSubject('Privacy-First Client-Side PDF Testing');
   doc.setKeywords(['local', 'pdf', 'privacy', 'offline']);
-  doc.setCreator('LocalPDF Studio');
+  doc.setCreator('PDF Tools Grid');
   doc.setProducer('pdf-lib');
 
   const fontBold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -18,7 +18,7 @@ export async function createSamplePdfBytes(): Promise<Uint8Array> {
 
   const pagesContent = [
     {
-      heading: 'LocalPDF Studio — Executive Summary',
+      heading: 'PDF Tools Grid — Executive Summary',
       subtitle: 'Page 1 • 100% Client-Side PDF Workstation',
       bullets: [
         'All 20 PDF tools execute strictly inside your browser memory.',

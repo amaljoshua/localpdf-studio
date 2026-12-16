@@ -94,13 +94,13 @@ export function HomeDirectory({
       className="h-screen w-screen flex flex-col overflow-hidden surface-app text-primary relative"
     >
       {/* Top Navigation Bar */}
-      <header className="h-14 shrink-0 border-b border-subtle surface-panel px-4 sm:px-6 flex items-center justify-between gap-4">
-        <div className="flex items-center gap-3 min-w-0">
+      <header className="h-14 shrink-0 border-b border-subtle surface-panel px-2.5 sm:px-6 flex items-center justify-between gap-2 md:gap-4">
+        <div className="flex items-center gap-2 md:gap-3 min-w-0">
           <div className="w-8 h-8 rounded-lg bg-[#10B981]/15 border border-[#10B981]/30 flex items-center justify-center shrink-0">
             <FileText className="w-4 h-4 text-[#10B981]" />
           </div>
           <span className="font-bold text-sm sm:text-base tracking-tight text-primary whitespace-nowrap">
-            LocalPDF Studio
+            PDF Tools Grid
           </span>
           <span className="hidden md:inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-full surface-elevated border border-subtle text-secondary whitespace-nowrap">
             <ShieldCheck className="w-3.5 h-3.5 text-[#10B981]" />
@@ -116,7 +116,7 @@ export function HomeDirectory({
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder="Search 20 tools..."
-            className="w-full pl-8 pr-8 py-1.5 text-xs rounded-lg surface-elevated border border-subtle focus:outline-none focus:border-strong text-primary placeholder:text-muted transition-colors"
+            className="w-full min-h-[40px] md:min-h-0 pl-8 pr-8 py-1.5 text-xs rounded-lg surface-elevated border border-subtle focus:outline-none focus:border-strong text-primary placeholder:text-muted transition-colors"
           />
           {searchQuery && (
             <button
@@ -130,11 +130,11 @@ export function HomeDirectory({
           )}
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
           <button
             type="button"
             onClick={toggleTheme}
-            className="p-2 rounded-lg surface-elevated border border-subtle hover:border-strong text-secondary hover:text-primary transition-colors"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-2 rounded-lg surface-elevated border border-subtle hover:border-strong text-secondary hover:text-primary transition-colors flex items-center justify-center"
             aria-label="Toggle color theme"
             title={theme === 'dark' ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
           >
@@ -148,7 +148,7 @@ export function HomeDirectory({
           <button
             type="button"
             onClick={() => setShareModalOpen(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-medium text-primary transition-colors"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 flex items-center justify-center gap-1.5 px-2.5 md:px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-medium text-primary transition-colors"
           >
             <Share2 className="w-3.5 h-3.5 text-secondary" />
             <span className="hidden sm:inline">Share Tool</span>
@@ -157,10 +157,10 @@ export function HomeDirectory({
       </header>
 
       {/* Main Content Container */}
-      <div className="flex-1 min-h-0 overflow-y-auto px-4 sm:px-6 py-4 flex flex-col gap-3.5 max-w-[1480px] w-full mx-auto">
+      <div className="flex-1 min-h-0 overflow-y-auto px-2.5 py-3 sm:px-6 md:py-4 flex flex-col gap-2.5 md:gap-3.5 max-w-[1480px] w-full mx-auto">
         {/* Category Filter Bar + Compact Quick-Drop Strip */}
-        <div className="flex flex-wrap items-center justify-between gap-3 shrink-0">
-          <div className="flex flex-wrap items-center gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 md:gap-3 shrink-0">
+          <div className="flex items-center gap-1.5 overflow-x-auto md:flex-wrap max-w-full pb-0.5 md:pb-0">
             <button
               type="button"
               onClick={() => setCategoryFilter('all')}
@@ -260,7 +260,7 @@ export function HomeDirectory({
             </button>
           </div>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3 flex-1 content-start">
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-2 md:gap-3 flex-1 content-start">
             {filteredTools.map((tool) => {
               const visual = CATEGORY_VISUALS[tool.category];
               return (
@@ -268,26 +268,26 @@ export function HomeDirectory({
                   key={tool.id}
                   type="button"
                   onClick={() => onSelectTool(tool.id)}
-                  className={`group rounded-xl surface-panel border border-subtle ${visual.hoverBorderClass} p-3.5 text-left flex flex-col justify-between gap-3 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xl cursor-pointer`}
+                  className={`group rounded-xl surface-panel border border-subtle ${visual.hoverBorderClass} p-2.5 md:p-3.5 text-left flex flex-col justify-between gap-2 md:gap-3 transition-all duration-150 hover:-translate-y-0.5 hover:shadow-xl cursor-pointer`}
                 >
-                  <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-start justify-between gap-1.5 md:gap-2">
                     <div
-                      className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${visual.iconBoxClass}`}
+                      className={`w-8 h-8 md:w-9 md:h-9 rounded-lg border flex items-center justify-center shrink-0 transition-transform duration-150 group-hover:scale-105 ${visual.iconBoxClass}`}
                     >
                       {TOOL_ICONS[tool.id]}
                     </div>
                     <span
-                      className={`text-[10px] font-semibold px-2 py-0.5 rounded-full border ${visual.badgeClass}`}
+                      className={`text-[9.5px] md:text-[10px] font-semibold px-1.5 md:px-2 py-0.5 rounded-full border truncate max-w-[92px] md:max-w-none ${visual.badgeClass}`}
                     >
                       {visual.label}
                     </span>
                   </div>
 
-                  <div className="space-y-1 min-w-0">
-                    <h2 className="text-[13.5px] font-semibold text-primary leading-snug truncate">
+                  <div className="space-y-0.5 md:space-y-1 min-w-0">
+                    <h2 className="text-[12.5px] md:text-[13.5px] font-semibold text-primary leading-snug truncate">
                       {tool.name}
                     </h2>
-                    <p className="text-xs text-secondary truncate" title={tool.shortDesc}>
+                    <p className="text-[11px] md:text-xs text-secondary truncate" title={tool.shortDesc}>
                       {tool.shortDesc}
                     </p>
                   </div>

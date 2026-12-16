@@ -1,14 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Check,
   ChevronLeft,
   ChevronRight,
   Copy,
+  Maximize2,
   Redo2,
   Trash2,
   Undo2,
   ZoomIn,
   ZoomOut,
 } from 'lucide-react';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useStudioStore } from '../store/useStudioStore';
 import type { PageOverlay, PdfFontFamily } from '../types/pdf';
 import { uid } from '../utils/format';
@@ -91,6 +94,7 @@ export function PageCanvasEditor() {
   );
   const currentPage = activePages[activeIdx];
 
+  const isMobile = useIsMobile();
   const [renderedSrc, setRenderedSrc] = useState<{
     dataUrl: string;
     width: number;
@@ -102,7 +106,21 @@ export function PageCanvasEditor() {
   const [interaction, setInteraction] = useState<InteractionState>(null);
 
   const stageRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
   const inlineImageInputRef = useRef<HTMLInputElement>(null);
+  const autoFitKeyRef = useRef<string | null>(null);
+  const mobileDefaultedRef = useRef<boolean>(false);
+  const pinchRef = useRef<{ dist: number; zoom: number } | null>(null);
+
+  // Default mobile touch interaction to Select / Scroll mode
+  useEffect(() => {
+    if (isMobile && activeTool === 'annotate' && !mobileDefaultedRef.current) {
+      mobileDefaultedRef.current = true;
+      if (settings.annotateSubTool === 'edit-text') {
+        updateSettings({ annotateSubTool: 'select' });
+      }
+    }
+  }, [isMobile, activeTool, settings.annotateSubTool, updateSettings]);
 
   // Clear selection when page or tool changes
   useEffect(() => {
@@ -130,21 +148,38 @@ export function PageCanvasEditor() {
       const sourceFile = files.find((f) => f.id === currentPage.sourceFileId);
       if (!sourceFile || sourceFile.isEncrypted) return;
 
+      const renderScale = isMobile
+        ? Math.max(window.devicePixelRatio || 1, 2)
+        : 1.5;
+
       setRendering(true);
       try {
         const canvas = await renderPageToCanvas(
           sourceFile.bytes,
           currentPage.sourcePageIndex,
-          1.5,
+          renderScale,
           currentPage.rotation
         );
         if (cancelled) return;
 
+        const baseW = canvas.width / renderScale;
+        const baseH = canvas.height / renderScale;
+
         setRenderedSrc({
           dataUrl: canvas.toDataURL('image/png'),
-          width: canvas.width / 1.5,
-          height: canvas.height / 1.5,
+          width: baseW,
+          height: baseH,
         });
+
+        // Auto-fit to screen width on mobile when a file is newly opened
+        if (isMobile && autoFitKeyRef.current !== sourceFile.id) {
+          autoFitKeyRef.current = sourceFile.id;
+          const availW = Math.max(
+            240,
+            (scrollContainerRef.current?.clientWidth || window.innerWidth) - 16
+          );
+          setZoom(Math.max(0.35, Math.min(2, availW / baseW)));
+        }
 
         // Extract text blocks once per page if not yet extracted
         const existingBlocks = useStudioStore.getState().extractedTextBlocks[currentPage.id];
@@ -169,7 +204,7 @@ export function PageCanvasEditor() {
     return () => {
       cancelled = true;
     };
-  }, [currentPage, files, setPageTextBlocks]);
+  }, [currentPage, files, isMobile, setPageTextBlocks, setZoom]);
 
   // Delete selected element via Delete/Backspace when not typing inside textarea/input
   useEffect(() => {
@@ -222,13 +257,23 @@ export function PageCanvasEditor() {
 
   const isEditPdf = activeTool === 'annotate';
   const subTool = settings.annotateSubTool;
+  const isDragDrawSubTool = ['freehand', 'highlight', 'rect', 'ellipse', 'line', 'arrow', 'whiteout'].includes(
+    subTool
+  );
   const isDrawingMode =
     activeTool === 'redact' ||
     activeTool === 'sign' ||
-    (isEditPdf &&
-      ['text', 'whiteout', 'image', 'freehand', 'highlight', 'rect', 'ellipse', 'line', 'arrow'].includes(
-        subTool
-      ));
+    (isEditPdf && (isDragDrawSubTool || subTool === 'text' || subTool === 'image'));
+  const captureSingleTouchDraw =
+    activeTool === 'redact' || (isEditPdf && isDragDrawSubTool);
+
+  const handleFitToWidth = () => {
+    const availW = Math.max(
+      240,
+      (scrollContainerRef.current?.clientWidth || window.innerWidth) - 16
+    );
+    setZoom(Math.max(0.35, Math.min(2, availW / baseWidth)));
+  };
 
   const placeImageAt = (dataUrl: string, pt: { x: number; y: number }) => {
     const img = new Image();
@@ -547,48 +592,68 @@ export function PageCanvasEditor() {
       ? textBlocks.find((b) => b.id === selected.id) ?? null
       : null;
 
+  const mobileSubTools = [
+    ['select', 'Select / Scroll'],
+    ['edit-text', 'Edit Text'],
+    ['text', 'Add Text'],
+    ['whiteout', 'Whiteout'],
+    ['image', 'Image'],
+    ['freehand', 'Pen'],
+    ['highlight', 'Highlight'],
+    ['rect', 'Rect'],
+    ['ellipse', 'Circle'],
+    ['line', 'Line'],
+    ['arrow', 'Arrow'],
+  ] as const;
+
+  const editingTextOverlay =
+    editingId && selectedOverlay?.kind === 'text' ? selectedOverlay : null;
+  const editingTextBlock =
+    editingId && selectedBlock?.id === editingId ? selectedBlock : null;
+
   return (
-    <div className="h-full flex flex-col gap-3">
+    <div className="h-full flex flex-col gap-2 md:gap-3 relative">
       {/* Canvas toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl surface-elevated border border-subtle shrink-0">
-        <div className="flex items-center gap-1.5">
+      <div className="flex flex-wrap items-center justify-between gap-1.5 md:gap-2 px-2 py-1.5 md:px-3 md:py-2 rounded-xl surface-elevated border border-subtle shrink-0">
+        <div className="flex items-center gap-1 md:gap-1.5">
           <button
             type="button"
             disabled={activeIdx <= 0}
             onClick={() => setActivePageId(activePages[activeIdx - 1]?.id ?? null)}
-            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-primary"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-primary flex items-center justify-center"
             title="Previous page"
           >
-            <ChevronLeft className="w-3.5 h-3.5" />
+            <ChevronLeft className="w-4 h-4 md:w-3.5 md:h-3.5" />
           </button>
-          <span className="text-xs font-mono px-2 text-primary">
-            Page {activeIdx + 1} / {activePages.length}
+          <span className="text-xs font-mono px-1.5 md:px-2 text-primary">
+            {activeIdx + 1}/{activePages.length}
           </span>
           <button
             type="button"
             disabled={activeIdx >= activePages.length - 1}
             onClick={() => setActivePageId(activePages[activeIdx + 1]?.id ?? null)}
-            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-primary"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-primary flex items-center justify-center"
             title="Next page"
           >
-            <ChevronRight className="w-3.5 h-3.5" />
+            <ChevronRight className="w-4 h-4 md:w-3.5 md:h-3.5" />
           </button>
         </div>
 
         {/* Selected Element Quick Actions + Undo/Redo */}
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1 md:gap-1.5">
           {(selectedOverlay || selectedBlock) && (
-            <div className="flex items-center gap-1 pr-2 mr-1 border-r border-subtle">
+            <div className="flex items-center gap-1 pr-1.5 md:pr-2 mr-0.5 md:mr-1 border-r border-subtle">
               <button
                 type="button"
                 onClick={() => {
                   if (selectedBlock) duplicateTextBlock(currentPage.id, selectedBlock.id);
                   else if (selectedOverlay) duplicateOverlay(currentPage.id, selectedOverlay.id);
                 }}
-                className="px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-strong text-[11px] text-primary flex items-center gap-1"
+                className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-strong text-[11px] text-primary flex items-center justify-center gap-1"
                 title="Duplicate selected element"
               >
-                <Copy className="w-3 h-3" /> Duplicate
+                <Copy className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                <span className="hidden md:inline">Duplicate</span>
               </button>
               <button
                 type="button"
@@ -598,10 +663,11 @@ export function PageCanvasEditor() {
                   setSelected(null);
                   setEditingId(null);
                 }}
-                className="px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-[#F43F5E]/60 text-[11px] text-[#F43F5E] flex items-center gap-1"
+                className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-[#F43F5E]/60 text-[11px] text-[#F43F5E] flex items-center justify-center gap-1"
                 title="Delete selected element (Del)"
               >
-                <Trash2 className="w-3 h-3" /> Delete
+                <Trash2 className="w-3.5 h-3.5 md:w-3 md:h-3" />
+                <span className="hidden md:inline">Delete</span>
               </button>
             </div>
           )}
@@ -610,19 +676,19 @@ export function PageCanvasEditor() {
             type="button"
             disabled={past.length === 0}
             onClick={undo}
-            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-secondary hover:text-primary"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-secondary hover:text-primary flex items-center justify-center"
             title="Undo (Ctrl/Cmd+Z)"
           >
-            <Undo2 className="w-3.5 h-3.5" />
+            <Undo2 className="w-4 h-4 md:w-3.5 md:h-3.5" />
           </button>
           <button
             type="button"
             disabled={future.length === 0}
             onClick={redo}
-            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-secondary hover:text-primary"
+            className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-secondary hover:text-primary flex items-center justify-center"
             title="Redo (Ctrl/Cmd+Shift+Z)"
           >
-            <Redo2 className="w-3.5 h-3.5" />
+            <Redo2 className="w-4 h-4 md:w-3.5 md:h-3.5" />
           </button>
 
           {(pageOverlays.length > 0 || modifiedBlocks.length > 0 || deletedBlocks.length > 0) && (
@@ -633,14 +699,15 @@ export function PageCanvasEditor() {
                 setSelected(null);
                 setEditingId(null);
               }}
-              className="px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-[#F43F5E]/50 text-[11px] text-[#F43F5E] flex items-center gap-1"
+              className="hidden md:flex px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-[#F43F5E]/50 text-[11px] text-[#F43F5E] items-center gap-1"
             >
               <Trash2 className="w-3 h-3" /> Reset Page
             </button>
           )}
         </div>
 
-        <div className="flex items-center gap-1.5">
+        {/* Desktop Zoom Controls (mobile uses floating zoom bar) */}
+        <div className="hidden md:flex items-center gap-1.5">
           <button
             type="button"
             onClick={() => setZoom(zoom - 0.25)}
@@ -663,8 +730,51 @@ export function PageCanvasEditor() {
         </div>
       </div>
 
+      {/* Mobile-Only Horizontally Scrollable Edit PDF Toolbar */}
+      {isEditPdf && (
+        <div className="flex md:hidden items-center gap-1.5 overflow-x-auto whitespace-nowrap px-1 py-0.5 shrink-0">
+          {mobileSubTools.map(([tool, label]) => (
+            <button
+              key={tool}
+              type="button"
+              onClick={() => updateSettings({ annotateSubTool: tool })}
+              className={`min-h-[40px] px-3 rounded-lg border text-xs font-medium shrink-0 transition-colors ${
+                subTool === tool
+                  ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                  : 'surface-elevated border-subtle text-secondary'
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Interactive Stage */}
-      <div className="flex-1 overflow-auto flex items-start justify-center p-4 rounded-xl surface-elevated/50 border border-subtle">
+      <div
+        ref={scrollContainerRef}
+        onTouchStart={(e) => {
+          if (e.touches.length === 2) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            pinchRef.current = { dist: Math.hypot(dx, dy), zoom };
+          }
+        }}
+        onTouchMove={(e) => {
+          if (e.touches.length === 2 && pinchRef.current) {
+            const dx = e.touches[0].clientX - e.touches[1].clientX;
+            const dy = e.touches[0].clientY - e.touches[1].clientY;
+            const dist = Math.hypot(dx, dy);
+            if (pinchRef.current.dist > 10) {
+              setZoom(pinchRef.current.zoom * (dist / pinchRef.current.dist));
+            }
+          }
+        }}
+        onTouchEnd={(e) => {
+          if (e.touches.length < 2) pinchRef.current = null;
+        }}
+        className="flex-1 overflow-auto flex items-start justify-center p-1 md:p-4 rounded-xl surface-elevated/50 border border-subtle touch-pan-x touch-pan-y"
+      >
         <div
           ref={stageRef}
           onPointerDown={handleStagePointerDown}
@@ -672,10 +782,12 @@ export function PageCanvasEditor() {
           onPointerUp={handleStagePointerUp}
           style={{ width: displayW, height: displayH }}
           className={`relative bg-white shadow-2xl shrink-0 select-none overflow-hidden ${
-            isDrawingMode
+            captureSingleTouchDraw
+              ? 'cursor-crosshair touch-none'
+              : isDrawingMode
               ? subTool === 'text'
-                ? 'cursor-text touch-none'
-                : 'cursor-crosshair touch-none'
+                ? 'cursor-text'
+                : 'cursor-crosshair md:touch-none'
               : 'cursor-default'
           }`}
         >
@@ -729,6 +841,9 @@ export function PageCanvasEditor() {
                   }
                   onPointerDown={(e) => {
                     e.stopPropagation();
+                    if (isMobile && e.pointerType === 'touch' && !isSelected) {
+                      return;
+                    }
                     setSelected({ kind: 'text-block', id: b.id });
                     if (isEditing) return;
                     const pt = getNormalizedCoords(e.clientX, e.clientY);
@@ -759,7 +874,7 @@ export function PageCanvasEditor() {
                       : 'border border-transparent z-10'
                   }`}
                 >
-                  {isEditing ? (
+                  {isEditing && !isMobile ? (
                     <textarea
                       autoFocus
                       value={b.text}
@@ -809,7 +924,7 @@ export function PageCanvasEditor() {
                           { x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.fontSize }
                         )
                       }
-                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-[#8B5CF6] border border-white cursor-nwse-resize"
+                      className="absolute -bottom-3 -right-3 w-6 h-6 md:-bottom-1.5 md:-right-1.5 md:w-3 md:h-3 rounded-full md:rounded-xs bg-[#8B5CF6] border-2 md:border border-white cursor-nwse-resize"
                       title="Drag to scale text"
                     />
                   )}
@@ -944,6 +1059,10 @@ export function PageCanvasEditor() {
                       e.stopPropagation();
                       return;
                     }
+                    if (isMobile && e.pointerType === 'touch' && !isSel) {
+                      e.stopPropagation();
+                      return;
+                    }
                     startMoveOverlay(e, ov);
                   }}
                   onDoubleClick={(e) => {
@@ -972,7 +1091,7 @@ export function PageCanvasEditor() {
                     isSel ? 'ring-2 ring-[#8B5CF6] cursor-move' : 'hover:ring-1 hover:ring-[#8B5CF6]/60 cursor-move'
                   }`}
                 >
-                  {isEd ? (
+                  {isEd && !isMobile ? (
                     <textarea
                       autoFocus
                       value={ov.text}
@@ -1002,7 +1121,17 @@ export function PageCanvasEditor() {
               return (
                 <div
                   key={ov.id}
-                  onPointerDown={(e) => startMoveOverlay(e, ov)}
+                  onPointerDown={(e) => {
+                    if (isMobile && e.pointerType === 'touch' && !isSel) {
+                      e.stopPropagation();
+                      return;
+                    }
+                    startMoveOverlay(e, ov);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelected({ kind: 'overlay', id: ov.id });
+                  }}
                   style={{
                     left: `${ov.x * 100}%`,
                     top: `${ov.y * 100}%`,
@@ -1031,7 +1160,7 @@ export function PageCanvasEditor() {
                           { x: ov.x, y: ov.y, w: ov.w, h: ov.h }
                         )
                       }
-                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-[#8B5CF6] border border-white cursor-nwse-resize"
+                      className="absolute -bottom-3 -right-3 w-6 h-6 md:-bottom-1.5 md:-right-1.5 md:w-3 md:h-3 rounded-full md:rounded-xs bg-[#8B5CF6] border-2 md:border border-white cursor-nwse-resize"
                     />
                   )}
                 </div>
@@ -1048,7 +1177,17 @@ export function PageCanvasEditor() {
               return (
                 <div
                   key={ov.id}
-                  onPointerDown={(e) => startMoveOverlay(e, ov)}
+                  onPointerDown={(e) => {
+                    if (isMobile && e.pointerType === 'touch' && !isSel) {
+                      e.stopPropagation();
+                      return;
+                    }
+                    startMoveOverlay(e, ov);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelected({ kind: 'overlay', id: ov.id });
+                  }}
                   style={{
                     left: `${ov.x * 100}%`,
                     top: `${ov.y * 100}%`,
@@ -1068,7 +1207,7 @@ export function PageCanvasEditor() {
                           { x: ov.x, y: ov.y, w: ov.w, h: ov.h }
                         )
                       }
-                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-[#8B5CF6] border border-white cursor-nwse-resize"
+                      className="absolute -bottom-3 -right-3 w-6 h-6 md:-bottom-1.5 md:-right-1.5 md:w-3 md:h-3 rounded-full md:rounded-xs bg-[#8B5CF6] border-2 md:border border-white cursor-nwse-resize"
                     />
                   )}
                 </div>
@@ -1101,6 +1240,169 @@ export function PageCanvasEditor() {
           })}
         </div>
       </div>
+
+      {/* Mobile Floating Zoom Bar (-, Fit, +) */}
+      <div className="md:hidden absolute bottom-3 right-3 z-25 flex items-center gap-1 p-1 rounded-xl surface-panel/95 backdrop-blur-md border border-strong shadow-xl">
+        <button
+          type="button"
+          onClick={() => setZoom(zoom - 0.2)}
+          className="min-h-[40px] min-w-[40px] rounded-lg surface-elevated text-primary flex items-center justify-center"
+          aria-label="Zoom out"
+        >
+          <ZoomOut className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleFitToWidth}
+          className="min-h-[40px] px-2.5 rounded-lg surface-elevated text-xs font-semibold text-primary flex items-center gap-1"
+          aria-label="Fit PDF to screen width"
+        >
+          <Maximize2 className="w-3.5 h-3.5" />
+          <span>Fit</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setZoom(zoom + 0.2)}
+          className="min-h-[40px] min-w-[40px] rounded-lg surface-elevated text-primary flex items-center justify-center"
+          aria-label="Zoom in"
+        >
+          <ZoomIn className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Keyboard-Safe Mobile Floating Text Edit Bar */}
+      {isMobile && (editingTextBlock || editingTextOverlay) && (() => {
+        const isBlock = Boolean(editingTextBlock);
+        const textVal = isBlock ? editingTextBlock!.text : editingTextOverlay!.text;
+        const fontSize = isBlock ? editingTextBlock!.fontSize : editingTextOverlay!.fontSize;
+        const bold = isBlock ? editingTextBlock!.bold : Boolean(editingTextOverlay!.bold);
+        const italic = isBlock ? editingTextBlock!.italic : Boolean(editingTextOverlay!.italic);
+        const color = isBlock ? editingTextBlock!.color : editingTextOverlay!.color;
+
+        const patchItem = (patch: {
+          text?: string;
+          fontSize?: number;
+          bold?: boolean;
+          italic?: boolean;
+          color?: string;
+        }) => {
+          if (isBlock) {
+            updateTextBlock(currentPage.id, editingTextBlock!.id, patch, true);
+          } else {
+            pushHistorySnapshot();
+            updateOverlay(currentPage.id, editingTextOverlay!.id, patch);
+          }
+        };
+
+        return (
+          <div className="md:hidden fixed top-14 inset-x-2 z-50 rounded-2xl surface-panel border border-strong shadow-2xl p-3 space-y-2.5">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-xs font-semibold text-primary">
+                {isBlock ? 'Edit PDF Text' : 'Edit Text Box'}
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (isBlock) deleteTextBlock(currentPage.id, editingTextBlock!.id);
+                    else removeOverlay(currentPage.id, editingTextOverlay!.id);
+                    setEditingId(null);
+                    setSelected(null);
+                  }}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#F43F5E]/15 border border-[#F43F5E]/40 text-[#F43F5E] text-xs font-semibold flex items-center gap-1"
+                >
+                  <Trash2 className="w-3.5 h-3.5" /> Delete
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setEditingId(null)}
+                  className="min-h-[40px] px-3 rounded-lg bg-[#10B981] text-zinc-950 text-xs font-semibold flex items-center gap-1"
+                >
+                  <Check className="w-3.5 h-3.5" /> Apply
+                </button>
+              </div>
+            </div>
+
+            <textarea
+              autoFocus
+              value={textVal}
+              onChange={(e) => {
+                if (isBlock) {
+                  updateTextBlock(currentPage.id, editingTextBlock!.id, {
+                    text: e.target.value,
+                  });
+                } else {
+                  updateOverlay(currentPage.id, editingTextOverlay!.id, {
+                    text: e.target.value,
+                  });
+                }
+              }}
+              rows={2}
+              className="w-full px-3 py-2 rounded-xl surface-elevated border border-subtle focus:outline-none focus:border-[#8B5CF6] text-sm text-primary"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  onClick={() => patchItem({ fontSize: Math.max(6, Math.round(fontSize - 2)) })}
+                  className="min-h-[40px] min-w-[40px] rounded-lg surface-elevated border border-subtle text-sm font-bold text-primary"
+                >
+                  A-
+                </button>
+                <span className="text-xs font-mono px-1.5 text-primary">
+                  {Math.round(fontSize)}pt
+                </span>
+                <button
+                  type="button"
+                  onClick={() => patchItem({ fontSize: Math.min(72, Math.round(fontSize + 2)) })}
+                  className="min-h-[40px] min-w-[40px] rounded-lg surface-elevated border border-subtle text-sm font-bold text-primary"
+                >
+                  A+
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchItem({ bold: !bold })}
+                  className={`min-h-[40px] min-w-[40px] rounded-lg border text-xs font-bold ${
+                    bold
+                      ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                      : 'surface-elevated border-subtle text-secondary'
+                  }`}
+                >
+                  B
+                </button>
+                <button
+                  type="button"
+                  onClick={() => patchItem({ italic: !italic })}
+                  className={`min-h-[40px] min-w-[40px] rounded-lg border text-xs italic font-serif ${
+                    italic
+                      ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                      : 'surface-elevated border-subtle text-secondary'
+                  }`}
+                >
+                  I
+                </button>
+              </div>
+
+              <div className="flex items-center gap-1.5">
+                {['#111827', '#ef4444', '#2563eb', '#10b981', '#8b5cf6'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => patchItem({ color: c })}
+                    className={`w-7 h-7 rounded-full border ${
+                      color.toLowerCase() === c
+                        ? 'ring-2 ring-[#8B5CF6] border-white'
+                        : 'border-strong'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Inline hidden file input if user clicks stage in Image mode before uploading */}
       <input

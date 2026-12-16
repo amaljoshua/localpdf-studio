@@ -68,7 +68,7 @@ export function App() {
         <div className="h-screen w-screen flex flex-col overflow-hidden surface-app text-primary">
           <TopBar onBackToHome={() => setView('home')} />
 
-          <div className="flex-1 min-h-0 p-3 sm:p-4 max-w-[1600px] w-full mx-auto flex flex-col lg:flex-row gap-4 overflow-hidden">
+          <div className="flex-1 min-h-0 px-2 py-2 md:p-4 max-w-[1600px] w-full mx-auto flex flex-col lg:flex-row gap-2 md:gap-4 overflow-hidden">
             <MainStage onOpenFilePicker={openFilePicker} />
             <Inspector onOpenFilePicker={openFilePicker} />
           </div>

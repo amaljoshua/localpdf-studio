@@ -27,7 +27,7 @@ export function ShareModal() {
     if (navigator.share) {
       try {
         await navigator.share({
-          title: 'LocalPDF Studio',
+          title: 'PDF Tools Grid',
           text: 'All-in-one privacy-first PDF workstation — 20 tools running 100% locally in your browser with zero uploads.',
           url: shareUrl,
         });
@@ -49,7 +49,7 @@ export function ShareModal() {
             </div>
             <div>
               <h3 className="text-sm font-semibold text-primary">
-                Share LocalPDF Studio
+                Share PDF Tools Grid
               </h3>
               <p className="text-xs text-secondary">
                 Zero-login, unlimited client-side PDF tools

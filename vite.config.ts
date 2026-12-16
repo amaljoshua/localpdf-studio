@@ -11,8 +11,8 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['icon.svg'],
       manifest: {
-        name: 'LocalPDF Studio',
-        short_name: 'LocalPDF',
+        name: 'PDF Tools Grid',
+        short_name: 'PDF Tools Grid',
         description:
           'Privacy-first, 100% client-side PDF workstation with 20 tools in a single-screen command center.',
         theme_color: '#0b0f19',

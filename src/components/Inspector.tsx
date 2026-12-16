@@ -2,6 +2,8 @@ import {
   AlertCircle,
   ArrowRight,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Download,
   FilePlus2,
   Loader2,
@@ -9,10 +11,13 @@ import {
   RotateCw,
   Share2,
   ShieldAlert,
+  SlidersHorizontal,
+  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { TOOLS, TOOL_MAP } from '../data/tools';
 import { downloadOutput } from '../engines/runTool';
+import { useIsMobile } from '../hooks/useIsMobile';
 import { useStudioStore } from '../store/useStudioStore';
 import type { ToolId } from '../types/pdf';
 import { formatBytes, formatDeltaPercent } from '../utils/format';
@@ -63,7 +68,16 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
     setShareModalOpen,
   } = useStudioStore();
 
+  const isMobile = useIsMobile();
   const [chainTarget, setChainTarget] = useState<ToolId>('compress');
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+
+  // Auto-open mobile sheet when an output or error arrives so user sees results immediately
+  useEffect(() => {
+    if (isMobile && (lastOutput || error)) {
+      setMobileSheetOpen(true);
+    }
+  }, [isMobile, lastOutput, error]);
 
   const toolMeta = TOOL_MAP[activeTool];
   const visual = CATEGORY_VISUALS[toolMeta.category];
@@ -100,21 +114,8 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
       ? 'Burn Redactions & Download'
       : 'Process & Download';
 
-  return (
-    <aside className="w-full lg:w-[30%] min-h-0 rounded-2xl surface-panel border border-subtle flex flex-col overflow-hidden shadow-sm max-h-[45vh] lg:max-h-full">
-      <div className="px-4 py-3 border-b border-subtle flex items-center justify-between gap-2">
-        <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
-          Tool Settings
-        </span>
-        <span
-          className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border truncate ${visual.badgeClass}`}
-        >
-          {visual.label} • {toolMeta.name}
-        </span>
-      </div>
-
-      {/* Tool-specific controls */}
-      <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+  const controlsContent = (
+    <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
         {activeTool === 'merge' && (
           <div className="space-y-3">
             <p className="text-secondary leading-relaxed">
@@ -1383,33 +1384,224 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
           </div>
         )}
       </div>
+  );
+
+  const statusAndOutputContent = (
+    <>
+      {error && (
+        <div
+          onClick={clearError}
+          className="p-2.5 rounded-lg bg-[#F43F5E]/15 border border-[#F43F5E]/40 text-[#F43F5E] text-[11px] flex items-start gap-2 cursor-pointer"
+        >
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+          <span>{error}</span>
+        </div>
+      )}
+
+      {processing.active && (
+        <div className="space-y-1.5">
+          <div className="flex justify-between text-[11px] text-secondary">
+            <span className="truncate">{processing.message}</span>
+            <span className="font-mono">{processing.progress}%</span>
+          </div>
+          <div className="w-full h-1.5 rounded-full surface-elevated overflow-hidden">
+            <div
+              className="h-full bg-[#10B981] transition-all duration-200"
+              style={{ width: `${processing.progress}%` }}
+            />
+          </div>
+        </div>
+      )}
+
+      {lastOutput && (
+        <div className="p-3 rounded-xl surface-elevated border border-emerald-500/30 space-y-2.5">
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
+              <CheckCircle2 className="w-4 h-4 shrink-0" />
+              <span className="truncate">{lastOutput.filename}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => downloadOutput(lastOutput)}
+              className="p-1 rounded hover:bg-slate-500/20 text-primary"
+              title="Download again"
+            >
+              <Download className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <p className="text-[11px] text-secondary">{lastOutput.summary}</p>
+
+          {lastOutput.originalBytesSize && (
+            <div className="text-[11px] font-mono text-primary flex items-center gap-1.5">
+              <span>{formatBytes(lastOutput.originalBytesSize)}</span>
+              <ArrowRight className="w-3 h-3 text-muted" />
+              <span className="text-emerald-400 font-semibold">
+                {formatBytes(lastOutput.outputBytesSize)}
+              </span>
+              <span className="text-muted">
+                ({formatDeltaPercent(lastOutput.originalBytesSize, lastOutput.outputBytesSize)})
+              </span>
+            </div>
+          )}
+
+          {lastOutput.isPdf && (
+            <div className="pt-2 border-t border-subtle space-y-1.5">
+              <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted">
+                Continue output in next tool
+              </span>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={chainTarget}
+                  onChange={(e) => setChainTarget(e.target.value as ToolId)}
+                  className="flex-1 px-2 py-1 rounded-md surface-panel border border-subtle text-[11px] text-primary"
+                >
+                  {TOOLS.filter((t) => t.id !== 'images-to-pdf' && t.id !== 'office-to-pdf').map(
+                    (t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.name}
+                      </option>
+                    )
+                  )}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => continueWithOutput(chainTarget)}
+                  className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium"
+                >
+                  Open
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-1">
+                {CHAIN_TARGETS.map((c) => (
+                  <button
+                    key={c.id}
+                    type="button"
+                    onClick={() => continueWithOutput(c.id)}
+                    className="px-1.5 py-0.5 rounded bg-slate-500/15 hover:bg-indigo-500/20 text-[10px] text-secondary hover:text-primary"
+                  >
+                    → {c.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+    </>
+  );
+
+  if (isMobile) {
+    return (
+      <>
+        {mobileSheetOpen && (
+          <div
+            className="fixed inset-0 z-30 bg-black/50 backdrop-blur-xs md:hidden"
+            onClick={() => setMobileSheetOpen(false)}
+          />
+        )}
+
+        {mobileSheetOpen && (
+          <div className="fixed inset-x-2 bottom-[68px] z-40 max-h-[62vh] rounded-2xl surface-panel border border-strong shadow-2xl flex flex-col overflow-hidden md:hidden">
+            <div className="px-3.5 py-2.5 border-b border-subtle flex items-center justify-between gap-2 shrink-0">
+              <span
+                className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border truncate ${visual.badgeClass}`}
+              >
+                {visual.label} • {toolMeta.name}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileSheetOpen(false)}
+                className="min-h-[40px] min-w-[40px] flex items-center justify-center rounded-lg text-secondary hover:text-primary"
+                aria-label="Close tool settings"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {controlsContent}
+            {(error || processing.active || lastOutput) && (
+              <div className="p-3 border-t border-subtle space-y-2 surface-elevated/40 shrink-0">
+                {statusAndOutputContent}
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Compact Mobile Collapsible Bottom Bar */}
+        <div className="md:hidden shrink-0 rounded-xl surface-panel border border-subtle px-2.5 py-2 flex items-center gap-2 z-40 shadow-sm">
+          <button
+            type="button"
+            onClick={() => setMobileSheetOpen((v) => !v)}
+            className="min-h-[40px] px-3 rounded-xl surface-elevated border border-subtle text-xs font-semibold text-primary flex items-center gap-1.5 shrink-0"
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-secondary" />
+            <span>Settings</span>
+            {(lastOutput || error) && (
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  error ? 'bg-[#F43F5E]' : 'bg-[#10B981]'
+                }`}
+              />
+            )}
+            {mobileSheetOpen ? (
+              <ChevronDown className="w-3.5 h-3.5 text-secondary" />
+            ) : (
+              <ChevronUp className="w-3.5 h-3.5 text-secondary" />
+            )}
+          </button>
+
+          <button
+            type="button"
+            disabled={!canRun || processing.active}
+            onClick={() => processCurrentTool(true)}
+            className="flex-1 min-h-[40px] px-3 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 disabled:opacity-40 disabled:pointer-events-none text-xs font-semibold flex items-center justify-center gap-1.5 shadow-sm transition-colors"
+          >
+            {processing.active ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>{processing.progress}%</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span className="truncate">{ctaLabel}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            title="Share Tool"
+            aria-label="Share Tool"
+            className="min-h-[40px] min-w-[40px] rounded-xl surface-elevated border border-subtle text-primary flex items-center justify-center shrink-0"
+          >
+            <Share2 className="w-4 h-4 text-secondary" />
+          </button>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <aside className="w-full lg:w-[30%] min-h-0 rounded-2xl surface-panel border border-subtle flex flex-col overflow-hidden shadow-sm max-h-[45vh] lg:max-h-full">
+      <div className="px-4 py-3 border-b border-subtle flex items-center justify-between gap-2">
+        <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
+          Tool Settings
+        </span>
+        <span
+          className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border truncate ${visual.badgeClass}`}
+        >
+          {visual.label} • {toolMeta.name}
+        </span>
+      </div>
+
+      {/* Tool-specific controls */}
+      {controlsContent}
 
       {/* Footer: Error, Progress, CTA, Share & Output Chaining */}
       <div className="p-4 border-t border-subtle space-y-3 surface-elevated/40">
-        {error && (
-          <div
-            onClick={clearError}
-            className="p-2.5 rounded-lg bg-[#F43F5E]/15 border border-[#F43F5E]/40 text-[#F43F5E] text-[11px] flex items-start gap-2 cursor-pointer"
-          >
-            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {processing.active && (
-          <div className="space-y-1.5">
-            <div className="flex justify-between text-[11px] text-secondary">
-              <span className="truncate">{processing.message}</span>
-              <span className="font-mono">{processing.progress}%</span>
-            </div>
-            <div className="w-full h-1.5 rounded-full surface-elevated overflow-hidden">
-              <div
-                className="h-full bg-[#10B981] transition-all duration-200"
-                style={{ width: `${processing.progress}%` }}
-              />
-            </div>
-          </div>
-        )}
+        {statusAndOutputContent}
 
         <div className="flex items-center gap-2">
           <button
@@ -1441,82 +1633,6 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
             <span className="hidden xl:inline">Share Tool</span>
           </button>
         </div>
-
-        {lastOutput && (
-          <div className="p-3 rounded-xl surface-elevated border border-emerald-500/30 space-y-2.5">
-            <div className="flex items-start justify-between gap-2">
-              <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span className="truncate">{lastOutput.filename}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => downloadOutput(lastOutput)}
-                className="p-1 rounded hover:bg-slate-500/20 text-primary"
-                title="Download again"
-              >
-                <Download className="w-3.5 h-3.5" />
-              </button>
-            </div>
-
-            <p className="text-[11px] text-secondary">{lastOutput.summary}</p>
-
-            {lastOutput.originalBytesSize && (
-              <div className="text-[11px] font-mono text-primary flex items-center gap-1.5">
-                <span>{formatBytes(lastOutput.originalBytesSize)}</span>
-                <ArrowRight className="w-3 h-3 text-muted" />
-                <span className="text-emerald-400 font-semibold">
-                  {formatBytes(lastOutput.outputBytesSize)}
-                </span>
-                <span className="text-muted">
-                  ({formatDeltaPercent(lastOutput.originalBytesSize, lastOutput.outputBytesSize)})
-                </span>
-              </div>
-            )}
-
-            {lastOutput.isPdf && (
-              <div className="pt-2 border-t border-subtle space-y-1.5">
-                <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted">
-                  Continue output in next tool
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <select
-                    value={chainTarget}
-                    onChange={(e) => setChainTarget(e.target.value as ToolId)}
-                    className="flex-1 px-2 py-1 rounded-md surface-panel border border-subtle text-[11px] text-primary"
-                  >
-                    {TOOLS.filter((t) => t.id !== 'images-to-pdf' && t.id !== 'office-to-pdf').map(
-                      (t) => (
-                        <option key={t.id} value={t.id}>
-                          {t.name}
-                        </option>
-                      )
-                    )}
-                  </select>
-                  <button
-                    type="button"
-                    onClick={() => continueWithOutput(chainTarget)}
-                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium"
-                  >
-                    Open
-                  </button>
-                </div>
-                <div className="flex flex-wrap gap-1">
-                  {CHAIN_TARGETS.map((c) => (
-                    <button
-                      key={c.id}
-                      type="button"
-                      onClick={() => continueWithOutput(c.id)}
-                      className="px-1.5 py-0.5 rounded bg-slate-500/15 hover:bg-indigo-500/20 text-[10px] text-secondary hover:text-primary"
-                    >
-                      → {c.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
-          </div>
-        )}
       </div>
     </aside>
   );

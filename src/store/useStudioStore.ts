@@ -96,9 +96,9 @@ const DEFAULT_SETTINGS: ToolSettings = {
   officeInputMode: 'markdown',
   officeSourceName: 'document.md',
   officeHtmlContent:
-    '<h1>LocalPDF Studio</h1><p>Write or paste HTML here, or drop a <strong>.docx</strong>, <strong>.md</strong>, or <strong>.html</strong> file to render locally into a PDF.</p>',
+    '<h1>PDF Tools Grid</h1><p>Write or paste HTML here, or drop a <strong>.docx</strong>, <strong>.md</strong>, or <strong>.html</strong> file to render locally into a PDF.</p>',
   officeMarkdownContent:
-    '# Project Brief\n\nConverted **100% locally** in your browser via LocalPDF Studio.\n\n- Zero server uploads\n- Clean typography\n- Instant PDF export\n\n| Feature | Status |\n| --- | --- |\n| Offline Ready | Active |\n| Client Processing | 100% |',
+    '# Project Brief\n\nConverted **100% locally** in your browser via PDF Tools Grid.\n\n- Zero server uploads\n- Clean typography\n- Instant PDF export\n\n| Feature | Status |\n| --- | --- |\n| Offline Ready | Active |\n| Client Processing | 100% |',
   officePageSize: 'a4',
 };
 
@@ -253,7 +253,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     }),
   setCommandPaletteOpen: (open) => set({ isCommandPaletteOpen: open }),
   setShareModalOpen: (open) => set({ isShareModalOpen: open }),
-  setZoom: (zoom) => set({ zoom: Math.max(0.5, Math.min(2, zoom)) }),
+  setZoom: (zoom) => set({ zoom: Math.max(0.35, Math.min(2.5, zoom)) }),
   updateSettings: (partial) =>
     set((state) => ({
       settings: { ...state.settings, ...partial },
@@ -459,7 +459,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
       const loadedFile: LoadedPdfFile = {
         id: fileId,
-        name: 'LocalPDF-Sample.pdf',
+        name: 'PDF-Tools-Grid-Sample.pdf',
         bytes,
         size: bytes.byteLength,
         pageCount: info.pageCount,

@@ -67,7 +67,7 @@ export function MainStage({ onOpenFilePicker }: MainStageProps) {
       className="w-full lg:w-[70%] min-h-0 flex-1 lg:flex-none h-full rounded-2xl surface-panel border border-subtle flex flex-col overflow-hidden relative shadow-sm"
     >
       {/* Active Tool Context Bar */}
-      <div className="px-4 py-3 border-b border-subtle surface-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
+      <div className="px-2.5 py-2 md:px-4 md:py-3 border-b border-subtle surface-panel flex flex-wrap items-center justify-between gap-2 shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div
             className={`w-7 h-7 rounded-lg border flex items-center justify-center shrink-0 ${visual.iconBoxClass}`}
@@ -105,7 +105,7 @@ export function MainStage({ onOpenFilePicker }: MainStageProps) {
           <button
             type="button"
             onClick={() => onOpenFilePicker(toolMeta.accept, toolMeta.multiple)}
-            className="px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-semibold text-primary flex items-center gap-1.5 transition-colors"
+            className="min-h-[40px] md:min-h-0 px-3 py-1.5 rounded-lg surface-elevated border border-subtle hover:border-strong text-xs font-semibold text-primary flex items-center gap-1.5 transition-colors"
           >
             <FileUp className="w-3.5 h-3.5 text-[#10B981]" />
             <span>{hasContent ? 'Add / Replace' : 'Open File'}</span>
@@ -115,7 +115,7 @@ export function MainStage({ onOpenFilePicker }: MainStageProps) {
             <button
               type="button"
               onClick={clearWorkspace}
-              className="p-1.5 rounded-lg surface-elevated border border-subtle hover:border-[#F43F5E]/50 text-secondary hover:text-[#F43F5E] transition-colors"
+              className="min-h-[40px] min-w-[40px] md:min-h-0 md:min-w-0 p-1.5 rounded-lg surface-elevated border border-subtle hover:border-[#F43F5E]/50 text-secondary hover:text-[#F43F5E] transition-colors flex items-center justify-center"
               title="Clear loaded files"
             >
               <Trash2 className="w-3.5 h-3.5" />
@@ -125,7 +125,7 @@ export function MainStage({ onOpenFilePicker }: MainStageProps) {
       </div>
 
       {/* Stage Body */}
-      <div className="flex-1 overflow-y-auto p-4">
+      <div className="flex-1 overflow-y-auto px-2 py-2 md:p-4">
         {!hasContent ? (
           <div className="h-full flex items-center justify-center p-2">
             <div

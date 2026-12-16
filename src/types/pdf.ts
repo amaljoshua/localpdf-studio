@@ -1,0 +1,260 @@
+export type ToolCategory = 'organize' | 'optimize' | 'edit' | 'security' | 'convert';
+
+export type ToolId =
+  | 'merge'
+  | 'split'
+  | 'organize'
+  | 'extract'
+  | 'rotate-crop'
+  | 'compress'
+  | 'images-to-pdf'
+  | 'pdf-to-images'
+  | 'flatten'
+  | 'annotate'
+  | 'sign'
+  | 'page-numbers'
+  | 'watermark'
+  | 'protect'
+  | 'unlock'
+  | 'redact'
+  | 'scrub-metadata'
+  | 'ocr'
+  | 'pdf-to-text'
+  | 'office-to-pdf';
+
+export interface ToolMeta {
+  id: ToolId;
+  name: string;
+  shortDesc: string;
+  category: ToolCategory;
+  accept: string;
+  multiple?: boolean;
+  workspaceMode: 'grid' | 'canvas' | 'images' | 'office' | 'text-result';
+}
+
+export interface CropMargins {
+  top: number; // 0..0.45 fraction
+  right: number;
+  bottom: number;
+  left: number;
+}
+
+export interface LoadedPdfFile {
+  id: string;
+  name: string;
+  bytes: Uint8Array;
+  size: number;
+  pageCount: number;
+  isEncrypted?: boolean;
+  metadata?: PdfMetadataInfo;
+}
+
+export interface PdfMetadataInfo {
+  title?: string;
+  author?: string;
+  subject?: string;
+  keywords?: string;
+  creator?: string;
+  producer?: string;
+  creationDate?: string;
+  modificationDate?: string;
+  hasXmpMetadata?: boolean;
+}
+
+export interface PageItem {
+  id: string;
+  sourceFileId: string;
+  sourcePageIndex: number; // 0-based; -1 for blank pages
+  rotation: number; // 0 | 90 | 180 | 270
+  deleted: boolean;
+  isBlank?: boolean;
+  width: number; // PDF points
+  height: number; // PDF points
+  crop?: CropMargins;
+  thumbnailUrl?: string;
+}
+
+export interface LoadedImageFile {
+  id: string;
+  name: string;
+  mimeType: string;
+  bytes: Uint8Array;
+  dataUrl: string;
+  width: number;
+  height: number;
+  size: number;
+}
+
+export type AnnotateSubTool = 'select' | 'text' | 'highlight' | 'rect' | 'ellipse' | 'arrow' | 'freehand';
+
+export type PageOverlay =
+  | {
+      id: string;
+      kind: 'text';
+      x: number; // 0..1
+      y: number; // 0..1
+      text: string;
+      fontSize: number;
+      color: string;
+    }
+  | {
+      id: string;
+      kind: 'highlight';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      color: string;
+      opacity: number;
+    }
+  | {
+      id: string;
+      kind: 'rect' | 'ellipse';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      color: string;
+      strokeWidth: number;
+    }
+  | {
+      id: string;
+      kind: 'arrow';
+      x1: number;
+      y1: number;
+      x2: number;
+      y2: number;
+      color: string;
+      strokeWidth: number;
+    }
+  | {
+      id: string;
+      kind: 'freehand';
+      points: Array<{ x: number; y: number }>;
+      color: string;
+      strokeWidth: number;
+    }
+  | {
+      id: string;
+      kind: 'signature';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      dataUrl: string; // transparent PNG data URL
+    }
+  | {
+      id: string;
+      kind: 'redaction';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+    };
+
+export interface ProcessedOutput {
+  id: string;
+  toolId: ToolId;
+  bytes?: Uint8Array;
+  blob?: Blob;
+  textContent?: string;
+  filename: string;
+  mimeType: string;
+  summary: string;
+  originalBytesSize?: number;
+  outputBytesSize: number;
+  isPdf: boolean;
+  isZip?: boolean;
+  isText?: boolean;
+}
+
+export interface ToolSettings {
+  // Split & Extract
+  splitMode: 'ranges' | 'every-n' | 'all-single';
+  splitRanges: string;
+  splitEveryN: number;
+  extractRanges: string;
+
+  // Rotate & Crop
+  cropScope: 'active' | 'all';
+  cropMargins: CropMargins;
+
+  // Compress
+  compressMode: 'lossless' | 'target-kb';
+  compressPreset: 'high' | 'balanced' | 'compact';
+  targetKb: number;
+
+  // Images to PDF
+  imgPageSize: 'a4' | 'letter' | 'fit';
+  imgOrientation: 'auto' | 'portrait' | 'landscape';
+  imgMarginPt: number;
+
+  // PDF to Images
+  exportImageFormat: 'png' | 'jpeg';
+  exportImageDpiScale: number; // 1 | 1.5 | 2
+
+  // Flatten
+  flattenForms: boolean;
+  flattenRasterizeFallback: boolean;
+
+  // Annotate
+  annotateSubTool: AnnotateSubTool;
+  annotateColor: string;
+  annotateStrokeWidth: number;
+  annotateFontSize: number;
+  annotateTextDraft: string;
+
+  // Sign
+  signatureDataUrl: string | null;
+  signaturePlacementSize: number; // fraction width 0.15..0.5
+
+  // Page Numbers & Headers
+  pnPosition:
+    | 'bottom-center'
+    | 'bottom-right'
+    | 'bottom-left'
+    | 'top-center'
+    | 'top-right'
+    | 'top-left';
+  pnFormat: 'page-x-of-y' | 'page-x' | 'x-slash-y' | 'x';
+  pnStartNumber: number;
+  pnFontSize: number;
+  pnHeaderText: string;
+  pnFooterText: string;
+
+  // Watermark
+  wmType: 'text' | 'image';
+  wmText: string;
+  wmColor: string;
+  wmFontSize: number;
+  wmOpacity: number; // 0.05..0.9
+  wmRotation: number; // -90..90
+  wmTiled: boolean;
+  wmImageDataUrl: string | null;
+
+  // Protect & Unlock
+  userPassword: string;
+  ownerPassword: string;
+  allowPrinting: boolean;
+  allowCopying: boolean;
+  allowModifying: boolean;
+  unlockPassword: string;
+
+  // Redact
+  redactDpiScale: number; // 1.5 | 2
+
+  // OCR
+  ocrLanguage: string;
+  ocrPagesScope: 'all' | 'active';
+
+  // PDF to Markdown / TXT
+  extractTextFormat: 'markdown' | 'txt';
+  includePageBreaks: boolean;
+
+  // Office / HTML to PDF
+  officeInputMode: 'file' | 'markdown' | 'html';
+  officeSourceName: string;
+  officeHtmlContent: string;
+  officeMarkdownContent: string;
+  officePageSize: 'a4' | 'letter';
+}

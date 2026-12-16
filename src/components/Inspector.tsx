@@ -1,0 +1,1213 @@
+import {
+  AlertCircle,
+  ArrowRight,
+  CheckCircle2,
+  Download,
+  FilePlus2,
+  Loader2,
+  Play,
+  RotateCw,
+  ShieldAlert,
+} from 'lucide-react';
+import { useState } from 'react';
+import { TOOLS, TOOL_MAP } from '../data/tools';
+import { downloadOutput } from '../engines/runTool';
+import { useStudioStore } from '../store/useStudioStore';
+import type { ToolId } from '../types/pdf';
+import { formatBytes, formatDeltaPercent } from '../utils/format';
+import { SignatureCreator } from './SignatureCreator';
+
+interface InspectorProps {
+  onOpenFilePicker: (accept?: string, multiple?: boolean) => void;
+}
+
+const CHAIN_TARGETS: Array<{ id: ToolId; label: string }> = [
+  { id: 'compress', label: 'Compress' },
+  { id: 'protect', label: 'Protect' },
+  { id: 'watermark', label: 'Watermark' },
+  { id: 'page-numbers', label: 'Number' },
+  { id: 'scrub-metadata', label: 'Scrub' },
+  { id: 'sign', label: 'Sign' },
+];
+
+export function Inspector({ onOpenFilePicker }: InspectorProps) {
+  const {
+    activeTool,
+    files,
+    pages,
+    activePageId,
+    selectedPageIds,
+    selectAllPages,
+    clearPageSelection,
+    imageQueue,
+    overlays,
+    settings,
+    updateSettings,
+    rotatePage,
+    rotateAllPages,
+    insertBlankPage,
+    applyCropMargins,
+    processing,
+    error,
+    clearError,
+    lastOutput,
+    processCurrentTool,
+    continueWithOutput,
+  } = useStudioStore();
+
+  const [chainTarget, setChainTarget] = useState<ToolId>('compress');
+
+  const toolMeta = TOOL_MAP[activeTool];
+  const activePages = pages.filter((p) => !p.deleted);
+  const currentPage = activePages.find((p) => p.id === activePageId) ?? activePages[0];
+  const currentOverlays = currentPage ? overlays[currentPage.id] ?? [] : [];
+  const totalRedactions = Object.values(overlays)
+    .flat()
+    .filter((o) => o.kind === 'redaction').length;
+
+  const canRun =
+    activeTool === 'office-to-pdf'
+      ? true
+      : activeTool === 'images-to-pdf'
+      ? imageQueue.length > 0
+      : files.length > 0;
+
+  const ctaLabel =
+    activeTool === 'pdf-to-text'
+      ? 'Extract Text'
+      : activeTool === 'ocr'
+      ? 'Run OCR & Download'
+      : activeTool === 'redact'
+      ? 'Burn Redactions & Download'
+      : 'Process & Download';
+
+  return (
+    <aside className="w-full lg:w-[300px] shrink-0 border-t lg:border-t-0 lg:border-l border-subtle surface-panel flex flex-col overflow-hidden max-h-[42vh] lg:max-h-full">
+      <div className="px-4 py-2.5 border-b border-subtle flex items-center justify-between">
+        <span className="text-xs font-semibold uppercase tracking-wider text-muted">
+          Tool Inspector
+        </span>
+        <span className="text-[11px] font-medium text-indigo-400">
+          {toolMeta.name}
+        </span>
+      </div>
+
+      {/* Tool-specific controls */}
+      <div className="flex-1 overflow-y-auto p-4 space-y-4 text-xs">
+        {activeTool === 'merge' && (
+          <div className="space-y-3">
+            <p className="text-secondary leading-relaxed">
+              Drop multiple PDFs into the stage, drag cards to reorder pages, or
+              remove unwanted pages before merging.
+            </p>
+            <button
+              type="button"
+              onClick={() => onOpenFilePicker(toolMeta.accept, true)}
+              className="w-full py-2 rounded-lg surface-elevated border border-subtle hover:border-strong text-primary font-medium"
+            >
+              + Add More PDFs
+            </button>
+            <div className="p-2.5 rounded-lg surface-elevated border border-subtle text-[11px] text-secondary">
+              Loaded: <strong className="text-primary">{files.length}</strong>{' '}
+              file(s), <strong className="text-primary">{activePages.length}</strong>{' '}
+              total page(s).
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'split' && (
+          <div className="space-y-3">
+            <label className="block text-[11px] font-medium text-secondary">
+              Split Mode
+            </label>
+            <div className="grid grid-cols-3 gap-1 p-0.5 rounded-lg surface-elevated border border-subtle text-[11px]">
+              {(
+                [
+                  ['every-n', 'Every N'],
+                  ['ranges', 'Ranges'],
+                  ['all-single', 'All 1p'],
+                ] as const
+              ).map(([val, lbl]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => updateSettings({ splitMode: val })}
+                  className={`py-1.5 rounded ${
+                    settings.splitMode === val
+                      ? 'bg-indigo-600 text-white'
+                      : 'text-secondary'
+                  }`}
+                >
+                  {lbl}
+                </button>
+              ))}
+            </div>
+
+            {settings.splitMode === 'every-n' && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-secondary">
+                  Pages per output PDF
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={Math.max(1, activePages.length)}
+                  value={settings.splitEveryN}
+                  onChange={(e) =>
+                    updateSettings({
+                      splitEveryN: Math.max(1, parseInt(e.target.value, 10) || 1),
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                />
+              </div>
+            )}
+
+            {settings.splitMode === 'ranges' && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-secondary">
+                  Range Groups (comma or semicolon)
+                </label>
+                <input
+                  type="text"
+                  value={settings.splitRanges}
+                  onChange={(e) => updateSettings({ splitRanges: e.target.value })}
+                  placeholder="e.g. 1-2, 3-5, 6"
+                  className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary font-mono"
+                />
+              </div>
+            )}
+
+            <p className="text-[11px] text-muted">
+              Multiple parts automatically bundle into a clean `.zip` archive.
+            </p>
+          </div>
+        )}
+
+        {activeTool === 'organize' && (
+          <div className="space-y-2.5">
+            <p className="text-secondary leading-relaxed">
+              Drag thumbnails to reorder pages, rotate individual pages, delete,
+              or insert blank pages.
+            </p>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!canRun}
+                onClick={() => insertBlankPage(currentPage?.id)}
+                className="py-2 px-2.5 rounded-lg surface-elevated border border-subtle hover:border-strong disabled:opacity-40 flex items-center justify-center gap-1.5"
+              >
+                <FilePlus2 className="w-3.5 h-3.5" /> Insert Blank
+              </button>
+              <button
+                type="button"
+                disabled={!canRun}
+                onClick={() => rotateAllPages(90)}
+                className="py-2 px-2.5 rounded-lg surface-elevated border border-subtle hover:border-strong disabled:opacity-40 flex items-center justify-center gap-1.5"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> Rotate All
+              </button>
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'extract' && (
+          <div className="space-y-3">
+            <div className="flex items-center justify-between text-[11px]">
+              <span className="text-secondary">
+                Selected: <strong className="text-primary">{selectedPageIds.length}</strong>
+              </span>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={selectAllPages}
+                  className="text-indigo-400 hover:underline"
+                >
+                  Select All
+                </button>
+                <button
+                  type="button"
+                  onClick={clearPageSelection}
+                  className="text-muted hover:text-primary"
+                >
+                  Clear
+                </button>
+              </div>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                Or type page ranges (overrides clicks)
+              </label>
+              <input
+                type="text"
+                value={settings.extractRanges}
+                onChange={(e) => updateSettings({ extractRanges: e.target.value })}
+                placeholder="e.g. 1-3, 5, 8"
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary font-mono"
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'rotate-crop' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                disabled={!currentPage}
+                onClick={() => currentPage && rotatePage(currentPage.id, 90)}
+                className="py-1.5 px-2 rounded-lg surface-elevated border border-subtle hover:border-strong flex items-center justify-center gap-1"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> Page +90°
+              </button>
+              <button
+                type="button"
+                disabled={!canRun}
+                onClick={() => rotateAllPages(90)}
+                className="py-1.5 px-2 rounded-lg surface-elevated border border-subtle hover:border-strong flex items-center justify-center gap-1"
+              >
+                <RotateCw className="w-3.5 h-3.5" /> All +90°
+              </button>
+            </div>
+
+            <div className="space-y-2 pt-1 border-t border-subtle">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] font-medium text-secondary">Crop Margins (%)</span>
+                <select
+                  value={settings.cropScope}
+                  onChange={(e) =>
+                    updateSettings({ cropScope: e.target.value as 'active' | 'all' })
+                  }
+                  className="px-2 py-0.5 rounded surface-elevated border border-subtle text-[11px] text-primary"
+                >
+                  <option value="active">Current Page</option>
+                  <option value="all">All Pages</option>
+                </select>
+              </div>
+
+              {(['top', 'right', 'bottom', 'left'] as const).map((edge) => (
+                <div key={edge} className="space-y-0.5">
+                  <div className="flex justify-between text-[11px] text-muted">
+                    <span className="capitalize">{edge}</span>
+                    <span>{Math.round(settings.cropMargins[edge] * 100)}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={0.4}
+                    step={0.01}
+                    value={settings.cropMargins[edge]}
+                    onChange={(e) =>
+                      updateSettings({
+                        cropMargins: {
+                          ...settings.cropMargins,
+                          [edge]: parseFloat(e.target.value),
+                        },
+                      })
+                    }
+                    className="w-full accent-indigo-500"
+                  />
+                </div>
+              ))}
+
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  disabled={!canRun}
+                  onClick={() => applyCropMargins(settings.cropMargins, settings.cropScope)}
+                  className="py-1.5 rounded-md bg-indigo-600/20 border border-indigo-500/40 text-indigo-300 font-medium"
+                >
+                  Apply Crop
+                </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    applyCropMargins({ top: 0, right: 0, bottom: 0, left: 0 }, 'all')
+                  }
+                  className="py-1.5 rounded-md surface-elevated border border-subtle text-secondary"
+                >
+                  Reset
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'compress' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg surface-elevated border border-subtle text-[11px]">
+              <button
+                type="button"
+                onClick={() => updateSettings({ compressMode: 'target-kb' })}
+                className={`py-1.5 rounded ${
+                  settings.compressMode === 'target-kb'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-secondary'
+                }`}
+              >
+                Exact Target KB
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ compressMode: 'lossless' })}
+                className={`py-1.5 rounded ${
+                  settings.compressMode === 'lossless'
+                    ? 'bg-emerald-600 text-white'
+                    : 'text-secondary'
+                }`}
+              >
+                Lossless
+              </button>
+            </div>
+
+            {settings.compressMode === 'target-kb' ? (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-4 gap-1.5">
+                  {[100, 200, 250, 500].map((kb) => (
+                    <button
+                      key={kb}
+                      type="button"
+                      onClick={() => updateSettings({ targetKb: kb })}
+                      className={`py-1.5 rounded-md border text-[11px] font-mono ${
+                        settings.targetKb === kb
+                          ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
+                          : 'surface-elevated border-subtle text-secondary'
+                      }`}
+                    >
+                      &lt;{kb}K
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1">
+                  <label className="block text-[11px] text-secondary">
+                    Custom Ceiling (KB)
+                  </label>
+                  <input
+                    type="number"
+                    min={20}
+                    max={50000}
+                    value={settings.targetKb}
+                    onChange={(e) =>
+                      updateSettings({
+                        targetKb: Math.max(20, parseInt(e.target.value, 10) || 100),
+                      })
+                    }
+                    className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary font-mono"
+                  />
+                </div>
+                <p className="text-[11px] text-muted leading-relaxed">
+                  Binary-searches DPI & JPEG quality locally until output size is
+                  strictly under your KB limit.
+                </p>
+              </div>
+            ) : (
+              <p className="text-[11px] text-secondary leading-relaxed">
+                Strips unused objects and optimizes PDF object streams while
+                keeping vectors & selectable text 100% lossless.
+              </p>
+            )}
+          </div>
+        )}
+
+        {activeTool === 'images-to-pdf' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Page Size</label>
+              <select
+                value={settings.imgPageSize}
+                onChange={(e) =>
+                  updateSettings({
+                    imgPageSize: e.target.value as 'a4' | 'letter' | 'fit',
+                  })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value="a4">A4 (595 × 842 pt)</option>
+                <option value="letter">US Letter (612 × 792 pt)</option>
+                <option value="fit">Fit Exact Image Size</option>
+              </select>
+            </div>
+
+            {settings.imgPageSize !== 'fit' && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-secondary">Orientation</label>
+                <select
+                  value={settings.imgOrientation}
+                  onChange={(e) =>
+                    updateSettings({
+                      imgOrientation: e.target.value as 'auto' | 'portrait' | 'landscape',
+                    })
+                  }
+                  className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                >
+                  <option value="auto">Auto (Match Image)</option>
+                  <option value="portrait">Portrait</option>
+                  <option value="landscape">Landscape</option>
+                </select>
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-secondary">
+                <span>Margin</span>
+                <span>{settings.imgMarginPt} pt</span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={64}
+                step={4}
+                value={settings.imgMarginPt}
+                onChange={(e) =>
+                  updateSettings({ imgMarginPt: parseInt(e.target.value, 10) })
+                }
+                className="w-full accent-indigo-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'pdf-to-images' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Image Format</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['png', 'jpeg'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => updateSettings({ exportImageFormat: fmt })}
+                    className={`py-1.5 rounded-md border uppercase font-medium ${
+                      settings.exportImageFormat === fmt
+                        ? 'bg-emerald-500/15 border-emerald-500 text-emerald-300'
+                        : 'surface-elevated border-subtle text-secondary'
+                    }`}
+                  >
+                    {fmt}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Resolution Scale</label>
+              <select
+                value={settings.exportImageDpiScale}
+                onChange={(e) =>
+                  updateSettings({ exportImageDpiScale: parseFloat(e.target.value) })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value={1}>1x (72 DPI — Fast)</option>
+                <option value={1.5}>1.5x (108 DPI — Crisp)</option>
+                <option value={2}>2x (144 DPI — High-DPI)</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'flatten' && (
+          <div className="space-y-3">
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.flattenForms}
+                onChange={(e) => updateSettings({ flattenForms: e.target.checked })}
+                className="mt-0.5 accent-indigo-500"
+              />
+              <span className="text-secondary">
+                Flatten interactive AcroForm fields into page content
+              </span>
+            </label>
+            <label className="flex items-start gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={settings.flattenRasterizeFallback}
+                onChange={(e) =>
+                  updateSettings({ flattenRasterizeFallback: e.target.checked })
+                }
+                className="mt-0.5 accent-indigo-500"
+              />
+              <span className="text-secondary">
+                Full static raster bake (locks annotations & signatures permanently)
+              </span>
+            </label>
+          </div>
+        )}
+
+        {activeTool === 'annotate' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-3 gap-1.5">
+              {(
+                [
+                  ['highlight', 'Highlight'],
+                  ['text', 'Text'],
+                  ['rect', 'Box'],
+                  ['ellipse', 'Circle'],
+                  ['arrow', 'Arrow'],
+                  ['freehand', 'Draw'],
+                ] as const
+              ).map(([tool, label]) => (
+                <button
+                  key={tool}
+                  type="button"
+                  onClick={() => updateSettings({ annotateSubTool: tool })}
+                  className={`py-1.5 rounded-md border text-[11px] font-medium ${
+                    settings.annotateSubTool === tool
+                      ? 'bg-violet-500/20 border-violet-500 text-violet-300'
+                      : 'surface-elevated border-subtle text-secondary'
+                  }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+
+            {settings.annotateSubTool === 'text' && (
+              <div className="space-y-1">
+                <label className="block text-[11px] text-secondary">
+                  Text to place on click
+                </label>
+                <input
+                  type="text"
+                  value={settings.annotateTextDraft}
+                  onChange={(e) => updateSettings({ annotateTextDraft: e.target.value })}
+                  className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                />
+              </div>
+            )}
+
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Color</label>
+              <div className="flex items-center gap-2">
+                {['#facc15', '#ef4444', '#3b82f6', '#10b981', '#0f172a'].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => updateSettings({ annotateColor: c })}
+                    className={`w-6 h-6 rounded-full border ${
+                      settings.annotateColor === c
+                        ? 'ring-2 ring-indigo-400 border-white'
+                        : 'border-slate-500'
+                    }`}
+                    style={{ backgroundColor: c }}
+                  />
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <div className="flex justify-between text-[11px] text-secondary">
+                <span>
+                  {settings.annotateSubTool === 'text' ? 'Font Size' : 'Stroke Width'}
+                </span>
+                <span>
+                  {settings.annotateSubTool === 'text'
+                    ? `${settings.annotateFontSize}px`
+                    : `${settings.annotateStrokeWidth}px`}
+                </span>
+              </div>
+              <input
+                type="range"
+                min={settings.annotateSubTool === 'text' ? 10 : 1}
+                max={settings.annotateSubTool === 'text' ? 36 : 10}
+                value={
+                  settings.annotateSubTool === 'text'
+                    ? settings.annotateFontSize
+                    : settings.annotateStrokeWidth
+                }
+                onChange={(e) => {
+                  const v = parseInt(e.target.value, 10);
+                  if (settings.annotateSubTool === 'text') {
+                    updateSettings({ annotateFontSize: v });
+                  } else {
+                    updateSettings({ annotateStrokeWidth: v });
+                  }
+                }}
+                className="w-full accent-violet-500"
+              />
+            </div>
+
+            <div className="text-[11px] text-muted">
+              Markups on this page: <strong className="text-primary">{currentOverlays.length}</strong>
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'sign' && (
+          <div className="space-y-3">
+            <SignatureCreator />
+            <div className="space-y-1 pt-1">
+              <div className="flex justify-between text-[11px] text-secondary">
+                <span>Stamp Width</span>
+                <span>{Math.round(settings.signaturePlacementSize * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.12}
+                max={0.5}
+                step={0.02}
+                value={settings.signaturePlacementSize}
+                onChange={(e) =>
+                  updateSettings({
+                    signaturePlacementSize: parseFloat(e.target.value),
+                  })
+                }
+                className="w-full accent-violet-500"
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'page-numbers' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Position</label>
+              <select
+                value={settings.pnPosition}
+                onChange={(e) =>
+                  updateSettings({
+                    pnPosition: e.target.value as typeof settings.pnPosition,
+                  })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value="bottom-center">Bottom Center</option>
+                <option value="bottom-right">Bottom Right</option>
+                <option value="bottom-left">Bottom Left</option>
+                <option value="top-center">Top Center</option>
+                <option value="top-right">Top Right</option>
+                <option value="top-left">Top Left</option>
+              </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2">
+              <div className="space-y-1">
+                <label className="block text-[11px] text-secondary">Format</label>
+                <select
+                  value={settings.pnFormat}
+                  onChange={(e) =>
+                    updateSettings({
+                      pnFormat: e.target.value as typeof settings.pnFormat,
+                    })
+                  }
+                  className="w-full px-2 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                >
+                  <option value="page-x-of-y">Page X of Y</option>
+                  <option value="page-x">Page X</option>
+                  <option value="x-slash-y">X / Y</option>
+                  <option value="x">X</option>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <label className="block text-[11px] text-secondary">Start #</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={settings.pnStartNumber}
+                  onChange={(e) =>
+                    updateSettings({
+                      pnStartNumber: parseInt(e.target.value, 10) || 1,
+                    })
+                  }
+                  className="w-full px-2 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                Optional Header Text
+              </label>
+              <input
+                type="text"
+                value={settings.pnHeaderText}
+                onChange={(e) => updateSettings({ pnHeaderText: e.target.value })}
+                placeholder="e.g. Internal Report"
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              />
+            </div>
+
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                Optional Footer Text
+              </label>
+              <input
+                type="text"
+                value={settings.pnFooterText}
+                onChange={(e) => updateSettings({ pnFooterText: e.target.value })}
+                placeholder="e.g. Confidential"
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              />
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'watermark' && (
+          <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-1 p-0.5 rounded-lg surface-elevated border border-subtle text-[11px]">
+              <button
+                type="button"
+                onClick={() => updateSettings({ wmType: 'text' })}
+                className={`py-1 rounded ${
+                  settings.wmType === 'text' ? 'bg-violet-600 text-white' : 'text-secondary'
+                }`}
+              >
+                Text
+              </button>
+              <button
+                type="button"
+                onClick={() => updateSettings({ wmType: 'image' })}
+                className={`py-1 rounded ${
+                  settings.wmType === 'image' ? 'bg-violet-600 text-white' : 'text-secondary'
+                }`}
+              >
+                Image
+              </button>
+            </div>
+
+            {settings.wmType === 'text' ? (
+              <>
+                <input
+                  type="text"
+                  value={settings.wmText}
+                  onChange={(e) => updateSettings({ wmText: e.target.value })}
+                  placeholder="Watermark text"
+                  className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] text-secondary">Color</span>
+                  <input
+                    type="color"
+                    value={settings.wmColor}
+                    onChange={(e) => updateSettings({ wmColor: e.target.value })}
+                    className="w-8 h-6 rounded bg-transparent cursor-pointer"
+                  />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex justify-between text-[11px] text-secondary">
+                    <span>Size</span>
+                    <span>{settings.wmFontSize}pt</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={14}
+                    max={96}
+                    value={settings.wmFontSize}
+                    onChange={(e) =>
+                      updateSettings({ wmFontSize: parseInt(e.target.value, 10) })
+                    }
+                    className="w-full accent-violet-500"
+                  />
+                </div>
+              </>
+            ) : (
+              <label className="block p-3 rounded-lg border border-dashed border-strong text-center text-secondary cursor-pointer hover:border-violet-400">
+                {settings.wmImageDataUrl ? 'Change Watermark Image' : 'Select PNG/JPG Logo'}
+                <input
+                  type="file"
+                  accept="image/png,image/jpeg"
+                  className="hidden"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (!f) return;
+                    const r = new FileReader();
+                    r.onload = () => updateSettings({ wmImageDataUrl: String(r.result) });
+                    r.readAsDataURL(f);
+                  }}
+                />
+              </label>
+            )}
+
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[11px] text-secondary">
+                <span>Opacity</span>
+                <span>{Math.round(settings.wmOpacity * 100)}%</span>
+              </div>
+              <input
+                type="range"
+                min={0.05}
+                max={0.85}
+                step={0.05}
+                value={settings.wmOpacity}
+                onChange={(e) =>
+                  updateSettings({ wmOpacity: parseFloat(e.target.value) })
+                }
+                className="w-full accent-violet-500"
+              />
+            </div>
+
+            <div className="space-y-0.5">
+              <div className="flex justify-between text-[11px] text-secondary">
+                <span>Angle</span>
+                <span>{settings.wmRotation}°</span>
+              </div>
+              <input
+                type="range"
+                min={-90}
+                max={90}
+                step={5}
+                value={settings.wmRotation}
+                onChange={(e) =>
+                  updateSettings({ wmRotation: parseInt(e.target.value, 10) })
+                }
+                className="w-full accent-violet-500"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 cursor-pointer text-secondary">
+              <input
+                type="checkbox"
+                checked={settings.wmTiled}
+                onChange={(e) => updateSettings({ wmTiled: e.target.checked })}
+                className="accent-violet-500"
+              />
+              <span>Repeat watermark (tiled grid)</span>
+            </label>
+          </div>
+        )}
+
+        {activeTool === 'protect' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                Open Password (required to view)
+              </label>
+              <input
+                type="password"
+                value={settings.userPassword}
+                onChange={(e) => updateSettings({ userPassword: e.target.value })}
+                placeholder="Enter user password"
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              />
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                Owner Password (optional permissions lock)
+              </label>
+              <input
+                type="password"
+                value={settings.ownerPassword}
+                onChange={(e) => updateSettings({ ownerPassword: e.target.value })}
+                placeholder="Defaults to open password"
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              />
+            </div>
+            <div className="space-y-1.5 pt-1 border-t border-subtle">
+              <span className="block text-[11px] font-medium text-secondary">
+                Permissions
+              </span>
+              {(
+                [
+                  ['allowPrinting', 'Allow printing'],
+                  ['allowCopying', 'Allow copying text & images'],
+                  ['allowModifying', 'Allow editing & annotations'],
+                ] as const
+              ).map(([key, label]) => (
+                <label key={key} className="flex items-center gap-2 cursor-pointer text-secondary">
+                  <input
+                    type="checkbox"
+                    checked={settings[key]}
+                    onChange={(e) => updateSettings({ [key]: e.target.checked })}
+                    className="accent-amber-500"
+                  />
+                  <span>{label}</span>
+                </label>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'unlock' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                PDF Password
+              </label>
+              <input
+                type="password"
+                value={settings.unlockPassword}
+                onChange={(e) => updateSettings({ unlockPassword: e.target.value })}
+                placeholder="Enter password to decrypt"
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              />
+            </div>
+            <p className="text-[11px] text-muted leading-relaxed">
+              Decrypts your password-protected PDF locally and outputs an
+              unlocked searchable PDF.
+            </p>
+          </div>
+        )}
+
+        {activeTool === 'redact' && (
+          <div className="space-y-3">
+            <div className="p-2.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-amber-300 text-[11px] flex items-start gap-2">
+              <ShieldAlert className="w-4 h-4 shrink-0 mt-0.5" />
+              <span>
+                Drag black boxes over sensitive text. Affected pages are
+                rasterized so underlying text is 100% destroyed.
+              </span>
+            </div>
+            <div className="p-2.5 rounded-lg surface-elevated border border-subtle text-[11px] text-secondary">
+              Queued redactions across document:{' '}
+              <strong className="text-primary">{totalRedactions}</strong>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">
+                Rasterization DPI Quality
+              </label>
+              <select
+                value={settings.redactDpiScale}
+                onChange={(e) =>
+                  updateSettings({ redactDpiScale: parseFloat(e.target.value) })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value={1.5}>1.5x (Standard)</option>
+                <option value={2}>2x (Crisp High-DPI)</option>
+              </select>
+            </div>
+          </div>
+        )}
+
+        {activeTool === 'scrub-metadata' && (
+          <div className="space-y-2.5">
+            <p className="text-secondary leading-relaxed">
+              Removes hidden Title, Author, Subject, Keywords, Creator,
+              Producer, dates, and XMP XML streams.
+            </p>
+            {files[0]?.metadata ? (
+              <div className="p-2.5 rounded-lg surface-elevated border border-subtle space-y-1 text-[11px]">
+                <div className="font-semibold text-primary mb-1">Detected Metadata</div>
+                <div>Title: {files[0].metadata.title || '—'}</div>
+                <div>Author: {files[0].metadata.author || '—'}</div>
+                <div>Creator: {files[0].metadata.creator || '—'}</div>
+                <div>Producer: {files[0].metadata.producer || '—'}</div>
+                <div>XMP Stream: {files[0].metadata.hasXmpMetadata ? 'Present' : 'None'}</div>
+              </div>
+            ) : (
+              <div className="text-[11px] text-muted">
+                Load a PDF to inspect its hidden metadata tags.
+              </div>
+            )}
+          </div>
+        )}
+
+        {activeTool === 'ocr' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Language</label>
+              <select
+                value={settings.ocrLanguage}
+                onChange={(e) => updateSettings({ ocrLanguage: e.target.value })}
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value="eng">English (eng)</option>
+                <option value="spa">Spanish (spa)</option>
+                <option value="fra">French (fra)</option>
+                <option value="deu">German (deu)</option>
+              </select>
+            </div>
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Scope</label>
+              <select
+                value={settings.ocrPagesScope}
+                onChange={(e) =>
+                  updateSettings({ ocrPagesScope: e.target.value as 'all' | 'active' })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value="all">All Pages</option>
+                <option value="active">Active Page Only</option>
+              </select>
+            </div>
+            <p className="text-[11px] text-muted leading-relaxed">
+              Lazy-loads Tesseract.js WASM on demand so initial page load stays
+              minimal.
+            </p>
+          </div>
+        )}
+
+        {activeTool === 'pdf-to-text' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Output Format</label>
+              <div className="grid grid-cols-2 gap-1.5">
+                {(['markdown', 'txt'] as const).map((fmt) => (
+                  <button
+                    key={fmt}
+                    type="button"
+                    onClick={() => updateSettings({ extractTextFormat: fmt })}
+                    className={`py-1.5 rounded-md border uppercase font-medium ${
+                      settings.extractTextFormat === fmt
+                        ? 'bg-rose-500/15 border-rose-500 text-rose-300'
+                        : 'surface-elevated border-subtle text-secondary'
+                    }`}
+                  >
+                    {fmt}
+                  </button>
+                ))}
+              </div>
+            </div>
+            <label className="flex items-center gap-2 cursor-pointer text-secondary">
+              <input
+                type="checkbox"
+                checked={settings.includePageBreaks}
+                onChange={(e) =>
+                  updateSettings({ includePageBreaks: e.target.checked })
+                }
+                className="accent-rose-500"
+              />
+              <span>Include page section dividers</span>
+            </label>
+          </div>
+        )}
+
+        {activeTool === 'office-to-pdf' && (
+          <div className="space-y-3">
+            <div className="space-y-1">
+              <label className="block text-[11px] text-secondary">Output Page Size</label>
+              <select
+                value={settings.officePageSize}
+                onChange={(e) =>
+                  updateSettings({ officePageSize: e.target.value as 'a4' | 'letter' })
+                }
+                className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+              >
+                <option value="a4">A4 Portrait</option>
+                <option value="letter">US Letter Portrait</option>
+              </select>
+            </div>
+            <p className="text-[11px] text-muted leading-relaxed">
+              Converts `.docx` (via Mammoth), Markdown, or HTML directly to a
+              multi-page PDF in your browser.
+            </p>
+          </div>
+        )}
+      </div>
+
+      {/* Footer: Error, Progress, CTA & Output Chaining */}
+      <div className="p-4 border-t border-subtle space-y-3 bg-slate-950/20">
+        {error && (
+          <div
+            onClick={clearError}
+            className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[11px] flex items-start gap-2 cursor-pointer"
+          >
+            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {processing.active && (
+          <div className="space-y-1.5">
+            <div className="flex justify-between text-[11px] text-secondary">
+              <span className="truncate">{processing.message}</span>
+              <span className="font-mono">{processing.progress}%</span>
+            </div>
+            <div className="w-full h-1.5 rounded-full surface-elevated overflow-hidden">
+              <div
+                className="h-full bg-indigo-500 transition-all duration-200"
+                style={{ width: `${processing.progress}%` }}
+              />
+            </div>
+          </div>
+        )}
+
+        <button
+          type="button"
+          disabled={!canRun || processing.active}
+          onClick={() => processCurrentTool(true)}
+          className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-lg shadow-indigo-950/30 transition-colors"
+        >
+          {processing.active ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              <span>Processing locally...</span>
+            </>
+          ) : (
+            <>
+              <Play className="w-3.5 h-3.5 fill-current" />
+              <span>{ctaLabel}</span>
+            </>
+          )}
+        </button>
+
+        {lastOutput && (
+          <div className="p-3 rounded-xl surface-elevated border border-emerald-500/30 space-y-2.5">
+            <div className="flex items-start justify-between gap-2">
+              <div className="flex items-center gap-1.5 text-emerald-400 text-xs font-semibold">
+                <CheckCircle2 className="w-4 h-4 shrink-0" />
+                <span className="truncate">{lastOutput.filename}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => downloadOutput(lastOutput)}
+                className="p-1 rounded hover:bg-slate-500/20 text-primary"
+                title="Download again"
+              >
+                <Download className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            <p className="text-[11px] text-secondary">{lastOutput.summary}</p>
+
+            {lastOutput.originalBytesSize && (
+              <div className="text-[11px] font-mono text-primary flex items-center gap-1.5">
+                <span>{formatBytes(lastOutput.originalBytesSize)}</span>
+                <ArrowRight className="w-3 h-3 text-muted" />
+                <span className="text-emerald-400 font-semibold">
+                  {formatBytes(lastOutput.outputBytesSize)}
+                </span>
+                <span className="text-muted">
+                  ({formatDeltaPercent(lastOutput.originalBytesSize, lastOutput.outputBytesSize)})
+                </span>
+              </div>
+            )}
+
+            {lastOutput.isPdf && (
+              <div className="pt-2 border-t border-subtle space-y-1.5">
+                <span className="block text-[10px] font-semibold uppercase tracking-wider text-muted">
+                  Continue output in next tool
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <select
+                    value={chainTarget}
+                    onChange={(e) => setChainTarget(e.target.value as ToolId)}
+                    className="flex-1 px-2 py-1 rounded-md surface-panel border border-subtle text-[11px] text-primary"
+                  >
+                    {TOOLS.filter((t) => t.id !== 'images-to-pdf' && t.id !== 'office-to-pdf').map(
+                      (t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.name}
+                        </option>
+                      )
+                    )}
+                  </select>
+                  <button
+                    type="button"
+                    onClick={() => continueWithOutput(chainTarget)}
+                    className="px-2.5 py-1 rounded-md bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-medium"
+                  >
+                    Open
+                  </button>
+                </div>
+                <div className="flex flex-wrap gap-1">
+                  {CHAIN_TARGETS.map((c) => (
+                    <button
+                      key={c.id}
+                      type="button"
+                      onClick={() => continueWithOutput(c.id)}
+                      className="px-1.5 py-0.5 rounded bg-slate-500/15 hover:bg-indigo-500/20 text-[10px] text-secondary hover:text-primary"
+                    >
+                      → {c.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    </aside>
+  );
+}

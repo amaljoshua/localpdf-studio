@@ -1,0 +1,120 @@
+import { useEffect, useRef, useState } from 'react';
+import { Search, X } from 'lucide-react';
+import { CATEGORY_MAP, TOOLS } from '../data/tools';
+import { useStudioStore } from '../store/useStudioStore';
+
+export function CommandPalette() {
+  const { isCommandPaletteOpen, setCommandPaletteOpen, setActiveTool } = useStudioStore();
+  const [query, setQuery] = useState('');
+  const [activeIndex, setActiveIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  const filtered = TOOLS.filter((t) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      t.name.toLowerCase().includes(q) ||
+      t.shortDesc.toLowerCase().includes(q) ||
+      t.category.toLowerCase().includes(q)
+    );
+  });
+
+  useEffect(() => {
+    if (isCommandPaletteOpen) {
+      setQuery('');
+      setActiveIndex(0);
+      setTimeout(() => inputRef.current?.focus(), 20);
+    }
+  }, [isCommandPaletteOpen]);
+
+  if (!isCommandPaletteOpen) return null;
+
+  const selectTool = (index: number) => {
+    const item = filtered[index];
+    if (!item) return;
+    setActiveTool(item.id);
+    setCommandPaletteOpen(false);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-start justify-center pt-20 px-4 bg-black/60 backdrop-blur-xs"
+      onClick={() => setCommandPaletteOpen(false)}
+    >
+      <div
+        className="w-full max-w-lg rounded-xl surface-panel border border-strong shadow-2xl overflow-hidden"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="flex items-center gap-2.5 px-3.5 py-2.5 border-b border-subtle">
+          <Search className="w-4 h-4 text-muted" />
+          <input
+            ref={inputRef}
+            type="text"
+            value={query}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setActiveIndex(0);
+            }}
+            onKeyDown={(e) => {
+              if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setActiveIndex((i) => Math.min(filtered.length - 1, i + 1));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setActiveIndex((i) => Math.max(0, i - 1));
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                selectTool(activeIndex);
+              } else if (e.key === 'Escape') {
+                setCommandPaletteOpen(false);
+              }
+            }}
+            placeholder="Jump to any of the 20 PDF tools..."
+            className="flex-1 bg-transparent text-sm text-primary placeholder:text-muted focus:outline-none"
+          />
+          <button
+            type="button"
+            onClick={() => setCommandPaletteOpen(false)}
+            className="p-1 text-muted hover:text-primary"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <div className="max-h-80 overflow-y-auto p-1.5">
+          {filtered.length === 0 ? (
+            <div className="py-8 text-center text-xs text-muted">
+              No matching tools found.
+            </div>
+          ) : (
+            filtered.map((tool, idx) => {
+              const cat = CATEGORY_MAP[tool.category];
+              const focused = idx === activeIndex;
+              return (
+                <button
+                  key={tool.id}
+                  type="button"
+                  onMouseEnter={() => setActiveIndex(idx)}
+                  onClick={() => selectTool(idx)}
+                  className={`w-full text-left px-3 py-2 rounded-lg flex items-center justify-between gap-3 transition-colors ${
+                    focused ? 'bg-indigo-500/15 text-primary' : 'text-secondary hover:bg-slate-500/10'
+                  }`}
+                >
+                  <div>
+                    <div className="text-xs font-medium text-primary">{tool.name}</div>
+                    <div className="text-[11px] text-muted">{tool.shortDesc}</div>
+                  </div>
+                  <span
+                    className={`text-[10px] px-2 py-0.5 rounded-full ${cat.accentBg} ${cat.accentText}`}
+                  >
+                    {cat.shortLabel}
+                  </span>
+                </button>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,5 +1,6 @@
 import { saveAs } from 'file-saver';
 import type {
+  ExtractedTextBlock,
   LoadedImageFile,
   LoadedPdfFile,
   PageItem,
@@ -40,6 +41,7 @@ export interface RunToolInput {
   activePageId: string | null;
   imageQueue: LoadedImageFile[];
   overlays: Record<string, PageOverlay[]>;
+  extractedTextBlocks?: Record<string, ExtractedTextBlock[]>;
   settings: ToolSettings;
   onProgress?: (pct: number, msg: string) => void;
 }
@@ -53,6 +55,7 @@ export async function executeTool(input: RunToolInput): Promise<ProcessedOutput>
     activePageId,
     imageQueue,
     overlays,
+    extractedTextBlocks,
     settings,
     onProgress,
   } = input;
@@ -83,7 +86,14 @@ export async function executeTool(input: RunToolInput): Promise<ProcessedOutput>
 
     case 'annotate':
     case 'sign':
-      return runApplyOverlays(toolId, files, pages, overlays, onProgress);
+      return runApplyOverlays(
+        toolId,
+        files,
+        pages,
+        overlays,
+        onProgress,
+        extractedTextBlocks
+      );
 
     case 'page-numbers':
       return runPageNumbers(files, pages, settings, onProgress);

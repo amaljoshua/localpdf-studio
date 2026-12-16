@@ -85,7 +85,42 @@ export interface LoadedImageFile {
   size: number;
 }
 
-export type AnnotateSubTool = 'select' | 'text' | 'highlight' | 'rect' | 'ellipse' | 'arrow' | 'freehand';
+export type PdfFontFamily = 'sans' | 'serif' | 'mono';
+
+export type AnnotateSubTool =
+  | 'edit-text'
+  | 'select'
+  | 'text'
+  | 'whiteout'
+  | 'image'
+  | 'freehand'
+  | 'highlight'
+  | 'rect'
+  | 'ellipse'
+  | 'line'
+  | 'arrow';
+
+export interface ExtractedTextBlock {
+  id: string;
+  originalText: string;
+  text: string;
+  origX: number; // 0..1 screen-space
+  origY: number;
+  origW: number;
+  origH: number;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  fontSize: number; // PDF pt
+  fontFamily: PdfFontFamily;
+  bold: boolean;
+  italic: boolean;
+  color: string; // hex
+  bgColor: string; // hex sampled from surrounding page background
+  modified: boolean;
+  deleted: boolean;
+}
 
 export type PageOverlay =
   | {
@@ -93,9 +128,26 @@ export type PageOverlay =
       kind: 'text';
       x: number; // 0..1
       y: number; // 0..1
+      w?: number;
+      h?: number;
       text: string;
       fontSize: number;
+      fontFamily?: PdfFontFamily;
+      bold?: boolean;
+      italic?: boolean;
       color: string;
+      bgColor?: string; // 'transparent' or hex
+      opacity?: number;
+    }
+  | {
+      id: string;
+      kind: 'whiteout';
+      x: number;
+      y: number;
+      w: number;
+      h: number;
+      color: string;
+      opacity?: number;
     }
   | {
       id: string;
@@ -116,16 +168,18 @@ export type PageOverlay =
       h: number;
       color: string;
       strokeWidth: number;
+      opacity?: number;
     }
   | {
       id: string;
-      kind: 'arrow';
+      kind: 'line' | 'arrow';
       x1: number;
       y1: number;
       x2: number;
       y2: number;
       color: string;
       strokeWidth: number;
+      opacity?: number;
     }
   | {
       id: string;
@@ -133,15 +187,17 @@ export type PageOverlay =
       points: Array<{ x: number; y: number }>;
       color: string;
       strokeWidth: number;
+      opacity?: number;
     }
   | {
       id: string;
-      kind: 'signature';
+      kind: 'image' | 'signature';
       x: number;
       y: number;
       w: number;
       h: number;
-      dataUrl: string; // transparent PNG data URL
+      dataUrl: string; // PNG/JPG/WebP data URL
+      opacity?: number;
     }
   | {
       id: string;
@@ -197,12 +253,19 @@ export interface ToolSettings {
   flattenForms: boolean;
   flattenRasterizeFallback: boolean;
 
-  // Annotate
+  // Edit PDF (Annotate, Edit Text, Insert Image, Whiteout)
   annotateSubTool: AnnotateSubTool;
   annotateColor: string;
+  annotateBgColor: string;
   annotateStrokeWidth: number;
+  annotateOpacity: number;
   annotateFontSize: number;
+  annotateFontFamily: PdfFontFamily;
+  annotateBold: boolean;
+  annotateItalic: boolean;
   annotateTextDraft: string;
+  whiteoutColor: string;
+  pendingImageDataUrl: string | null;
 
   // Sign
   signatureDataUrl: string | null;

@@ -1,6 +1,7 @@
 import { create } from 'zustand';
 import type {
   CropMargins,
+  ExtractedTextBlock,
   LoadedImageFile,
   LoadedPdfFile,
   PageItem,
@@ -19,6 +20,7 @@ import { downloadOutput, executeTool } from '../engines/runTool';
 interface HistorySnapshot {
   pages: PageItem[];
   overlays: Record<string, PageOverlay[]>;
+  extractedTextBlocks: Record<string, ExtractedTextBlock[]>;
 }
 
 const DEFAULT_SETTINGS: ToolSettings = {
@@ -44,11 +46,18 @@ const DEFAULT_SETTINGS: ToolSettings = {
   flattenForms: true,
   flattenRasterizeFallback: false,
 
-  annotateSubTool: 'highlight',
-  annotateColor: '#facc15',
+  annotateSubTool: 'edit-text',
+  annotateColor: '#111827',
+  annotateBgColor: 'transparent',
   annotateStrokeWidth: 3,
-  annotateFontSize: 16,
-  annotateTextDraft: 'Note',
+  annotateOpacity: 1,
+  annotateFontSize: 14,
+  annotateFontFamily: 'sans',
+  annotateBold: false,
+  annotateItalic: false,
+  annotateTextDraft: 'New text',
+  whiteoutColor: '#ffffff',
+  pendingImageDataUrl: null,
 
   signatureDataUrl: null,
   signaturePlacementSize: 0.28,
@@ -107,6 +116,8 @@ interface StudioState {
   activePageId: string | null;
   imageQueue: LoadedImageFile[];
   overlays: Record<string, PageOverlay[]>;
+  extractedTextBlocks: Record<string, ExtractedTextBlock[]>;
+  selectedEditElement: { kind: 'text-block' | 'overlay'; id: string } | null;
   zoom: number;
 
   past: HistorySnapshot[];
@@ -147,8 +158,22 @@ interface StudioState {
   removeImage: (id: string) => void;
 
   addOverlay: (pageId: string, overlay: PageOverlay) => void;
+  updateOverlay: (pageId: string, overlayId: string, patch: Partial<PageOverlay>) => void;
+  duplicateOverlay: (pageId: string, overlayId: string) => void;
   removeOverlay: (pageId: string, overlayId: string) => void;
   clearPageOverlays: (pageId: string) => void;
+
+  setPageTextBlocks: (pageId: string, blocks: ExtractedTextBlock[]) => void;
+  updateTextBlock: (
+    pageId: string,
+    blockId: string,
+    patch: Partial<ExtractedTextBlock>,
+    recordHistory?: boolean
+  ) => void;
+  deleteTextBlock: (pageId: string, blockId: string) => void;
+  duplicateTextBlock: (pageId: string, blockId: string) => void;
+  setSelectedEditElement: (el: { kind: 'text-block' | 'overlay'; id: string } | null) => void;
+  pushHistorySnapshot: () => void;
 
   undo: () => void;
   redo: () => void;
@@ -157,11 +182,18 @@ interface StudioState {
   continueWithOutput: (nextTool?: ToolId) => Promise<void>;
 }
 
-function cloneSnapshot(pages: PageItem[], overlays: Record<string, PageOverlay[]>): HistorySnapshot {
+function cloneSnapshot(
+  pages: PageItem[],
+  overlays: Record<string, PageOverlay[]>,
+  extractedTextBlocks: Record<string, ExtractedTextBlock[]>
+): HistorySnapshot {
   return {
     pages: pages.map((p) => ({ ...p, crop: p.crop ? { ...p.crop } : undefined })),
     overlays: Object.fromEntries(
       Object.entries(overlays).map(([k, list]) => [k, list.map((o) => ({ ...o }))])
+    ),
+    extractedTextBlocks: Object.fromEntries(
+      Object.entries(extractedTextBlocks).map(([k, list]) => [k, list.map((b) => ({ ...b }))])
     ),
   };
 }
@@ -198,6 +230,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   activePageId: null,
   imageQueue: [],
   overlays: {},
+  extractedTextBlocks: {},
+  selectedEditElement: null,
   zoom: 1,
 
   past: [],
@@ -235,6 +269,8 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       activePageId: null,
       imageQueue: [],
       overlays: {},
+      extractedTextBlocks: {},
+      selectedEditElement: null,
       past: [],
       future: [],
       lastOutput: null,
@@ -395,6 +431,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activePageId: newPages[0]?.id ?? null,
         selectedPageIds: [],
         overlays: shouldAppend ? s.overlays : {},
+        extractedTextBlocks: shouldAppend ? s.extractedTextBlocks : {},
         past: [],
         future: [],
         lastOutput: null,
@@ -447,6 +484,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activePageId: pageItems[0]?.id ?? null,
         selectedPageIds: [],
         overlays: {},
+        extractedTextBlocks: {},
         past: [],
         future: [],
         lastOutput: null,
@@ -484,7 +522,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   reorderPages: (oldIndex, newIndex) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       const active = s.pages.filter((p) => !p.deleted);
       const moved = active[oldIndex];
       if (!moved) return s;
@@ -500,7 +538,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   rotatePage: (pageId, deltaDeg = 90) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       return {
         pages: s.pages.map((p) =>
           p.id === pageId ? { ...p, rotation: (p.rotation + deltaDeg + 360) % 360 } : p
@@ -512,7 +550,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   rotateAllPages: (deltaDeg = 90) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       return {
         pages: s.pages.map((p) => ({
           ...p,
@@ -529,7 +567,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       if (remaining.length === 0) {
         return { error: 'Cannot delete the last remaining page.' };
       }
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       const nextPages = s.pages.filter((p) => p.id !== pageId);
       return {
         pages: nextPages,
@@ -542,7 +580,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   insertBlankPage: (afterPageId) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       const ref = s.pages.find((p) => p.id === afterPageId) ?? s.pages[s.pages.length - 1];
       const blank: PageItem = {
         id: uid('blank'),
@@ -569,7 +607,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   applyCropMargins: (crop, scope) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       return {
         pages: s.pages.map((p) => {
           if (scope === 'all' || p.id === s.activePageId) {
@@ -597,9 +635,20 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       imageQueue: s.imageQueue.filter((img) => img.id !== id),
     })),
 
+  setSelectedEditElement: (el) => set({ selectedEditElement: el }),
+
+  pushHistorySnapshot: () =>
+    set((s) => ({
+      past: [
+        ...s.past.slice(-24),
+        cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks),
+      ],
+      future: [],
+    })),
+
   addOverlay: (pageId, overlay) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       const current = s.overlays[pageId] ?? [];
       return {
         overlays: {
@@ -611,9 +660,70 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       };
     }),
 
+  updateOverlay: (pageId, overlayId, patch) =>
+    set((s) => {
+      const current = s.overlays[pageId] ?? [];
+      return {
+        overlays: {
+          ...s.overlays,
+          [pageId]: current.map((o) =>
+            o.id === overlayId ? ({ ...o, ...patch } as PageOverlay) : o
+          ),
+        },
+      };
+    }),
+
+  duplicateOverlay: (pageId, overlayId) =>
+    set((s) => {
+      const current = s.overlays[pageId] ?? [];
+      const src = current.find((o) => o.id === overlayId);
+      if (!src) return s;
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
+      let copy: PageOverlay;
+      switch (src.kind) {
+        case 'line':
+        case 'arrow':
+          copy = {
+            ...src,
+            id: uid('dup'),
+            x1: Math.min(0.96, src.x1 + 0.02),
+            y1: Math.min(0.96, src.y1 + 0.02),
+            x2: Math.min(0.98, src.x2 + 0.02),
+            y2: Math.min(0.98, src.y2 + 0.02),
+          };
+          break;
+        case 'freehand':
+          copy = {
+            ...src,
+            id: uid('dup'),
+            points: src.points.map((pt) => ({
+              x: Math.min(0.99, pt.x + 0.02),
+              y: Math.min(0.99, pt.y + 0.02),
+            })),
+          };
+          break;
+        default:
+          copy = {
+            ...src,
+            id: uid('dup'),
+            x: Math.min(0.95, src.x + 0.02),
+            y: Math.min(0.95, src.y + 0.02),
+          };
+          break;
+      }
+      return {
+        overlays: {
+          ...s.overlays,
+          [pageId]: [...current, copy],
+        },
+        past: [...s.past.slice(-24), snapshot],
+        future: [],
+      };
+    }),
+
   removeOverlay: (pageId, overlayId) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       const current = s.overlays[pageId] ?? [];
       return {
         overlays: {
@@ -627,11 +737,100 @@ export const useStudioStore = create<StudioState>((set, get) => ({
 
   clearPageOverlays: (pageId) =>
     set((s) => {
-      const snapshot = cloneSnapshot(s.pages, s.overlays);
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       return {
         overlays: {
           ...s.overlays,
           [pageId]: [],
+        },
+        extractedTextBlocks: {
+          ...s.extractedTextBlocks,
+          [pageId]: (s.extractedTextBlocks[pageId] ?? []).map((b) => ({
+            ...b,
+            text: b.originalText,
+            x: b.origX,
+            y: b.origY,
+            w: b.origW,
+            h: b.origH,
+            modified: false,
+            deleted: false,
+          })),
+        },
+        past: [...s.past.slice(-24), snapshot],
+        future: [],
+      };
+    }),
+
+  setPageTextBlocks: (pageId, blocks) =>
+    set((s) => ({
+      extractedTextBlocks: {
+        ...s.extractedTextBlocks,
+        [pageId]: blocks,
+      },
+    })),
+
+  updateTextBlock: (pageId, blockId, patch, recordHistory = false) =>
+    set((s) => {
+      const list = s.extractedTextBlocks[pageId] ?? [];
+      const snapshot = recordHistory
+        ? cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks)
+        : null;
+      return {
+        extractedTextBlocks: {
+          ...s.extractedTextBlocks,
+          [pageId]: list.map((b) =>
+            b.id === blockId ? { ...b, ...patch, modified: true } : b
+          ),
+        },
+        ...(snapshot
+          ? { past: [...s.past.slice(-24), snapshot], future: [] }
+          : {}),
+      };
+    }),
+
+  deleteTextBlock: (pageId, blockId) =>
+    set((s) => {
+      const list = s.extractedTextBlocks[pageId] ?? [];
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
+      return {
+        extractedTextBlocks: {
+          ...s.extractedTextBlocks,
+          [pageId]: list.map((b) =>
+            b.id === blockId ? { ...b, deleted: true, modified: true } : b
+          ),
+        },
+        past: [...s.past.slice(-24), snapshot],
+        future: [],
+      };
+    }),
+
+  duplicateTextBlock: (pageId, blockId) =>
+    set((s) => {
+      const list = s.extractedTextBlocks[pageId] ?? [];
+      const src = list.find((b) => b.id === blockId);
+      if (!src) return s;
+      const snapshot = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
+      const currentOverlays = s.overlays[pageId] ?? [];
+      const copy: PageOverlay = {
+        id: uid('txt'),
+        kind: 'text',
+        x: Math.min(0.92, src.x + 0.02),
+        y: Math.min(0.92, src.y + 0.02),
+        w: src.w,
+        h: src.h,
+        text: src.text,
+        fontSize: src.fontSize,
+        fontFamily: src.fontFamily,
+        bold: src.bold,
+        italic: src.italic,
+        color: src.color,
+        bgColor: 'transparent',
+        opacity: 1,
+      };
+      return {
+        overlays: {
+          ...s.overlays,
+          [pageId]: [...currentOverlays, copy],
         },
         past: [...s.past.slice(-24), snapshot],
         future: [],
@@ -642,10 +841,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((s) => {
       if (s.past.length === 0) return s;
       const previous = s.past[s.past.length - 1];
-      const current = cloneSnapshot(s.pages, s.overlays);
+      const current = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       return {
         pages: previous.pages,
         overlays: previous.overlays,
+        extractedTextBlocks: previous.extractedTextBlocks,
         past: s.past.slice(0, -1),
         future: [current, ...s.future.slice(0, 24)],
       };
@@ -655,10 +855,11 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     set((s) => {
       if (s.future.length === 0) return s;
       const next = s.future[0];
-      const current = cloneSnapshot(s.pages, s.overlays);
+      const current = cloneSnapshot(s.pages, s.overlays, s.extractedTextBlocks);
       return {
         pages: next.pages,
         overlays: next.overlays,
+        extractedTextBlocks: next.extractedTextBlocks,
         past: [...s.past, current],
         future: s.future.slice(1),
       };
@@ -680,6 +881,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activePageId: state.activePageId,
         imageQueue: state.imageQueue,
         overlays: state.overlays,
+        extractedTextBlocks: state.extractedTextBlocks,
         settings: state.settings,
         onProgress: (progress, message) => {
           set({ processing: { active: true, progress, message } });
@@ -744,6 +946,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         activePageId: newPages[0]?.id ?? null,
         selectedPageIds: [],
         overlays: {},
+        extractedTextBlocks: {},
         past: [],
         future: [],
         lastOutput: null,

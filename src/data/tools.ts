@@ -151,8 +151,8 @@ export const TOOLS: ToolMeta[] = [
   // 3. Edit & Markup
   {
     id: 'annotate',
-    name: 'Annotate & Draw',
-    shortDesc: 'Text boxes, highlights, shapes, freehand',
+    name: 'Edit PDF',
+    shortDesc: 'Edit existing text, add text, insert images & draw',
     category: 'edit',
     accept: '.pdf,application/pdf',
     multiple: false,

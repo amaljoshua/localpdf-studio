@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
+  Copy,
   Redo2,
   Trash2,
   Undo2,
@@ -9,9 +10,48 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import { useStudioStore } from '../store/useStudioStore';
-import type { PageOverlay } from '../types/pdf';
+import type { PageOverlay, PdfFontFamily } from '../types/pdf';
 import { uid } from '../utils/format';
-import { renderPageToCanvas } from '../utils/pdfjs';
+import {
+  extractEditableTextBlocks,
+  renderPageToCanvas,
+  sampleBlockColorsFromCanvas,
+} from '../utils/pdfjs';
+
+type SelectedTarget =
+  | { kind: 'text-block'; id: string }
+  | { kind: 'overlay'; id: string }
+  | null;
+
+type InteractionState =
+  | {
+      mode: 'draw';
+      start: { x: number; y: number };
+      curr: { x: number; y: number };
+      freehand: Array<{ x: number; y: number }>;
+    }
+  | {
+      mode: 'move';
+      target: NonNullable<SelectedTarget>;
+      start: { x: number; y: number };
+      initialBox?: { x: number; y: number; w: number; h: number };
+      initialLine?: { x1: number; y1: number; x2: number; y2: number };
+      initialPoints?: Array<{ x: number; y: number }>;
+      moved: boolean;
+    }
+  | {
+      mode: 'resize';
+      target: NonNullable<SelectedTarget>;
+      start: { x: number; y: number };
+      initialBox: { x: number; y: number; w: number; h: number; fontSize?: number };
+    }
+  | null;
+
+function fontFamilyCss(family: PdfFontFamily = 'sans'): string {
+  if (family === 'serif') return 'Georgia, "Times New Roman", serif';
+  if (family === 'mono') return '"Courier New", Consolas, monospace';
+  return 'Inter, Helvetica, Arial, sans-serif';
+}
 
 export function PageCanvasEditor() {
   const {
@@ -21,12 +61,23 @@ export function PageCanvasEditor() {
     activePageId,
     setActivePageId,
     overlays,
+    extractedTextBlocks,
+    selectedEditElement: selected,
+    setSelectedEditElement: setSelected,
+    setPageTextBlocks,
+    updateTextBlock,
+    deleteTextBlock,
+    duplicateTextBlock,
     addOverlay,
+    updateOverlay,
+    duplicateOverlay,
     removeOverlay,
     clearPageOverlays,
+    pushHistorySnapshot,
     zoom,
     setZoom,
     settings,
+    updateSettings,
     undo,
     redo,
     past,
@@ -46,16 +97,24 @@ export function PageCanvasEditor() {
     height: number;
   } | null>(null);
   const [rendering, setRendering] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [hoveredBlockId, setHoveredBlockId] = useState<string | null>(null);
+  const [interaction, setInteraction] = useState<InteractionState>(null);
 
-  // Drag drawing state (normalized 0..1)
-  const [dragStart, setDragStart] = useState<{ x: number; y: number } | null>(null);
-  const [dragCurrent, setDragCurrent] = useState<{ x: number; y: number } | null>(null);
-  const [freehandPoints, setFreehandPoints] = useState<Array<{ x: number; y: number }>>([]);
   const stageRef = useRef<HTMLDivElement>(null);
+  const inlineImageInputRef = useRef<HTMLInputElement>(null);
 
+  // Clear selection when page or tool changes
+  useEffect(() => {
+    setSelected(null);
+    setEditingId(null);
+    setHoveredBlockId(null);
+  }, [currentPage?.id, activeTool, setSelected]);
+
+  // Render page and lazily extract editable text blocks with canvas color sampling
   useEffect(() => {
     let cancelled = false;
-    async function render() {
+    async function renderAndExtract() {
       if (!currentPage) {
         setRenderedSrc(null);
         return;
@@ -79,53 +138,137 @@ export function PageCanvasEditor() {
           1.5,
           currentPage.rotation
         );
-        if (!cancelled) {
-          setRenderedSrc({
-            dataUrl: canvas.toDataURL('image/png'),
-            width: canvas.width / 1.5,
-            height: canvas.height / 1.5,
+        if (cancelled) return;
+
+        setRenderedSrc({
+          dataUrl: canvas.toDataURL('image/png'),
+          width: canvas.width / 1.5,
+          height: canvas.height / 1.5,
+        });
+
+        // Extract text blocks once per page if not yet extracted
+        const existingBlocks = useStudioStore.getState().extractedTextBlocks[currentPage.id];
+        if (!existingBlocks) {
+          const blocks = await extractEditableTextBlocks(
+            sourceFile.bytes,
+            currentPage.sourcePageIndex,
+            currentPage.rotation
+          );
+          if (cancelled) return;
+          const sampled = blocks.map((b) => {
+            const { bgColor, color } = sampleBlockColorsFromCanvas(canvas, b);
+            return { ...b, bgColor, color };
           });
+          setPageTextBlocks(currentPage.id, sampled);
         }
       } finally {
         if (!cancelled) setRendering(false);
       }
     }
-    render();
+    renderAndExtract();
     return () => {
       cancelled = true;
     };
-  }, [currentPage, files]);
+  }, [currentPage, files, setPageTextBlocks]);
+
+  // Delete selected element via Delete/Backspace when not typing inside textarea/input
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!currentPage || !selected) return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === 'Delete' || e.key === 'Backspace') {
+        e.preventDefault();
+        if (selected.kind === 'text-block') {
+          deleteTextBlock(currentPage.id, selected.id);
+        } else {
+          removeOverlay(currentPage.id, selected.id);
+        }
+        setSelected(null);
+        setEditingId(null);
+      } else if (e.key === 'Escape') {
+        setSelected(null);
+        setEditingId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [currentPage, selected, deleteTextBlock, removeOverlay, setSelected]);
 
   if (!currentPage) return null;
 
   const pageOverlays = overlays[currentPage.id] ?? [];
+  const textBlocks = (extractedTextBlocks[currentPage.id] ?? []).filter(
+    (b) => !b.deleted
+  );
+  const deletedBlocks = (extractedTextBlocks[currentPage.id] ?? []).filter(
+    (b) => b.deleted
+  );
+  const modifiedBlocks = textBlocks.filter((b) => b.modified);
+
   const baseWidth = renderedSrc?.width ?? currentPage.width ?? 595;
   const baseHeight = renderedSrc?.height ?? currentPage.height ?? 842;
   const displayW = Math.round(baseWidth * zoom);
   const displayH = Math.round(baseHeight * zoom);
 
-  const getNormalizedCoords = (e: React.PointerEvent<HTMLDivElement>) => {
+  const getNormalizedCoords = (clientX: number, clientY: number) => {
     const rect = stageRef.current?.getBoundingClientRect();
     if (!rect || rect.width === 0 || rect.height === 0) return { x: 0, y: 0 };
     return {
-      x: Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width)),
-      y: Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height)),
+      x: Math.max(0, Math.min(1, (clientX - rect.left) / rect.width)),
+      y: Math.max(0, Math.min(1, (clientY - rect.top) / rect.height)),
     };
   };
 
-  const isInteractiveOverlayTool =
-    activeTool === 'annotate' || activeTool === 'sign' || activeTool === 'redact';
+  const isEditPdf = activeTool === 'annotate';
+  const subTool = settings.annotateSubTool;
+  const isDrawingMode =
+    activeTool === 'redact' ||
+    activeTool === 'sign' ||
+    (isEditPdf &&
+      ['text', 'whiteout', 'image', 'freehand', 'highlight', 'rect', 'ellipse', 'line', 'arrow'].includes(
+        subTool
+      ));
 
-  const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!isInteractiveOverlayTool) return;
-    const pt = getNormalizedCoords(e);
+  const placeImageAt = (dataUrl: string, pt: { x: number; y: number }) => {
+    const img = new Image();
+    img.onload = () => {
+      const ratio = img.naturalWidth > 0 ? img.naturalHeight / img.naturalWidth : 0.75;
+      const w = 0.28;
+      const h = Math.min(0.6, Math.max(0.06, (w * displayW * ratio) / displayH));
+      const id = uid('img');
+      addOverlay(currentPage.id, {
+        id,
+        kind: 'image',
+        x: Math.max(0, Math.min(1 - w, pt.x - w / 2)),
+        y: Math.max(0, Math.min(1 - h, pt.y - h / 2)),
+        w,
+        h,
+        dataUrl,
+        opacity: settings.annotateOpacity,
+      });
+      setSelected({ kind: 'overlay', id });
+    };
+    img.src = dataUrl;
+  };
+
+  const handleStagePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
+    // Clicking empty background deselects active element
+    if (e.target === stageRef.current || (e.target as HTMLElement).dataset.stageBg === 'true') {
+      setSelected(null);
+      setEditingId(null);
+    }
+
+    if (!isDrawingMode) return;
+    const pt = getNormalizedCoords(e.clientX, e.clientY);
 
     if (activeTool === 'sign') {
       if (!settings.signatureDataUrl) return;
       const w = settings.signaturePlacementSize;
       const h = w * 0.35;
+      const id = uid('sig');
       addOverlay(currentPage.id, {
-        id: uid('sig'),
+        id,
         kind: 'signature',
         x: Math.max(0, Math.min(1 - w, pt.x - w / 2)),
         y: Math.max(0, Math.min(1 - h, pt.y - h / 2)),
@@ -133,130 +276,287 @@ export function PageCanvasEditor() {
         h,
         dataUrl: settings.signatureDataUrl,
       });
+      setSelected({ kind: 'overlay', id });
       return;
     }
 
-    if (activeTool === 'annotate' && settings.annotateSubTool === 'text') {
-      const text = settings.annotateTextDraft.trim() || 'Note';
+    if (isEditPdf && subTool === 'image') {
+      if (settings.pendingImageDataUrl) {
+        placeImageAt(settings.pendingImageDataUrl, pt);
+      } else {
+        inlineImageInputRef.current?.click();
+      }
+      return;
+    }
+
+    if (isEditPdf && subTool === 'text') {
+      const id = uid('txt');
       addOverlay(currentPage.id, {
-        id: uid('txt'),
+        id,
         kind: 'text',
-        x: pt.x,
-        y: pt.y,
-        text,
+        x: Math.min(0.82, pt.x),
+        y: Math.min(0.92, pt.y),
+        w: 0.24,
+        h: 0.05,
+        text: settings.annotateTextDraft || 'New text',
         fontSize: settings.annotateFontSize,
+        fontFamily: settings.annotateFontFamily,
+        bold: settings.annotateBold,
+        italic: settings.annotateItalic,
         color: settings.annotateColor,
+        bgColor: settings.annotateBgColor,
+        opacity: settings.annotateOpacity,
+      });
+      setSelected({ kind: 'overlay', id });
+      setEditingId(id);
+      return;
+    }
+
+    setInteraction({
+      mode: 'draw',
+      start: pt,
+      curr: pt,
+      freehand: subTool === 'freehand' ? [pt] : [],
+    });
+    e.currentTarget.setPointerCapture(e.pointerId);
+  };
+
+  const handleStagePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!interaction) return;
+    const pt = getNormalizedCoords(e.clientX, e.clientY);
+
+    if (interaction.mode === 'draw') {
+      setInteraction({
+        ...interaction,
+        curr: pt,
+        freehand:
+          subTool === 'freehand' ? [...interaction.freehand, pt] : interaction.freehand,
       });
       return;
     }
 
-    if (activeTool === 'annotate' && settings.annotateSubTool === 'select') {
+    const dx = pt.x - interaction.start.x;
+    const dy = pt.y - interaction.start.y;
+
+    if (interaction.mode === 'move') {
+      if (!interaction.moved && (Math.abs(dx) > 0.002 || Math.abs(dy) > 0.002)) {
+        pushHistorySnapshot();
+        interaction.moved = true;
+      }
+      if (!interaction.moved) return;
+
+      if (interaction.target.kind === 'text-block' && interaction.initialBox) {
+        updateTextBlock(currentPage.id, interaction.target.id, {
+          x: Math.max(0, Math.min(1 - interaction.initialBox.w, interaction.initialBox.x + dx)),
+          y: Math.max(0, Math.min(1 - interaction.initialBox.h, interaction.initialBox.y + dy)),
+        });
+      } else if (interaction.target.kind === 'overlay') {
+        if (interaction.initialBox) {
+          updateOverlay(currentPage.id, interaction.target.id, {
+            x: Math.max(0, Math.min(1 - interaction.initialBox.w, interaction.initialBox.x + dx)),
+            y: Math.max(0, Math.min(1 - interaction.initialBox.h, interaction.initialBox.y + dy)),
+          });
+        } else if (interaction.initialLine) {
+          updateOverlay(currentPage.id, interaction.target.id, {
+            x1: Math.max(0, Math.min(1, interaction.initialLine.x1 + dx)),
+            y1: Math.max(0, Math.min(1, interaction.initialLine.y1 + dy)),
+            x2: Math.max(0, Math.min(1, interaction.initialLine.x2 + dx)),
+            y2: Math.max(0, Math.min(1, interaction.initialLine.y2 + dy)),
+          });
+        } else if (interaction.initialPoints) {
+          updateOverlay(currentPage.id, interaction.target.id, {
+            points: interaction.initialPoints.map((p) => ({
+              x: Math.max(0, Math.min(1, p.x + dx)),
+              y: Math.max(0, Math.min(1, p.y + dy)),
+            })),
+          });
+        }
+      }
       return;
     }
 
-    setDragStart(pt);
-    setDragCurrent(pt);
-    if (activeTool === 'annotate' && settings.annotateSubTool === 'freehand') {
-      setFreehandPoints([pt]);
-    }
-    e.currentTarget.setPointerCapture(e.pointerId);
-  };
-
-  const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (!dragStart) return;
-    const pt = getNormalizedCoords(e);
-    setDragCurrent(pt);
-    if (activeTool === 'annotate' && settings.annotateSubTool === 'freehand') {
-      setFreehandPoints((prev) => [...prev, pt]);
-    }
-  };
-
-  const handlePointerUp = () => {
-    if (!dragStart || !dragCurrent) return;
-
-    const x = Math.min(dragStart.x, dragCurrent.x);
-    const y = Math.min(dragStart.y, dragCurrent.y);
-    const w = Math.abs(dragCurrent.x - dragStart.x);
-    const h = Math.abs(dragCurrent.y - dragStart.y);
-
-    if (activeTool === 'redact') {
-      if (w > 0.01 && h > 0.008) {
-        addOverlay(currentPage.id, {
-          id: uid('red'),
-          kind: 'redaction',
-          x,
-          y,
-          w,
-          h,
+    if (interaction.mode === 'resize') {
+      const nextW = Math.max(0.03, Math.min(1 - interaction.initialBox.x, interaction.initialBox.w + dx));
+      const nextH = Math.max(0.015, Math.min(1 - interaction.initialBox.y, interaction.initialBox.h + dy));
+      if (interaction.target.kind === 'text-block') {
+        const scaleRatio = nextH / Math.max(0.015, interaction.initialBox.h);
+        const nextFont = interaction.initialBox.fontSize
+          ? Math.max(7, Math.min(72, Math.round(interaction.initialBox.fontSize * scaleRatio)))
+          : undefined;
+        updateTextBlock(currentPage.id, interaction.target.id, {
+          w: nextW,
+          h: nextH,
+          ...(nextFont ? { fontSize: nextFont } : {}),
+        });
+      } else {
+        updateOverlay(currentPage.id, interaction.target.id, {
+          w: nextW,
+          h: nextH,
         });
       }
-    } else if (activeTool === 'annotate') {
-      const sub = settings.annotateSubTool;
-      if (sub === 'freehand' && freehandPoints.length > 1) {
-        addOverlay(currentPage.id, {
-          id: uid('fh'),
-          kind: 'freehand',
-          points: freehandPoints,
-          color: settings.annotateColor,
-          strokeWidth: settings.annotateStrokeWidth,
-        });
-      } else if (sub === 'arrow' && (w > 0.01 || h > 0.01)) {
-        addOverlay(currentPage.id, {
-          id: uid('arr'),
-          kind: 'arrow',
-          x1: dragStart.x,
-          y1: dragStart.y,
-          x2: dragCurrent.x,
-          y2: dragCurrent.y,
-          color: settings.annotateColor,
-          strokeWidth: settings.annotateStrokeWidth,
-        });
-      } else if ((sub === 'highlight' || sub === 'rect' || sub === 'ellipse') && w > 0.01 && h > 0.008) {
-        if (sub === 'highlight') {
+    }
+  };
+
+  const handleStagePointerUp = () => {
+    if (!interaction) return;
+
+    if (interaction.mode === 'draw') {
+      const { start, curr, freehand } = interaction;
+      const x = Math.min(start.x, curr.x);
+      const y = Math.min(start.y, curr.y);
+      const w = Math.abs(curr.x - start.x);
+      const h = Math.abs(curr.y - start.y);
+
+      if (activeTool === 'redact') {
+        if (w > 0.01 && h > 0.008) {
+          addOverlay(currentPage.id, { id: uid('red'), kind: 'redaction', x, y, w, h });
+        }
+      } else if (isEditPdf) {
+        if (subTool === 'freehand' && freehand.length > 1) {
+          const id = uid('fh');
           addOverlay(currentPage.id, {
-            id: uid('hl'),
+            id,
+            kind: 'freehand',
+            points: freehand,
+            color: settings.annotateColor,
+            strokeWidth: settings.annotateStrokeWidth,
+            opacity: settings.annotateOpacity,
+          });
+        } else if ((subTool === 'line' || subTool === 'arrow') && (w > 0.01 || h > 0.01)) {
+          const id = uid(subTool);
+          addOverlay(currentPage.id, {
+            id,
+            kind: subTool,
+            x1: start.x,
+            y1: start.y,
+            x2: curr.x,
+            y2: curr.y,
+            color: settings.annotateColor,
+            strokeWidth: settings.annotateStrokeWidth,
+            opacity: settings.annotateOpacity,
+          });
+          setSelected({ kind: 'overlay', id });
+        } else if (subTool === 'whiteout' && w > 0.008 && h > 0.006) {
+          const id = uid('wo');
+          addOverlay(currentPage.id, {
+            id,
+            kind: 'whiteout',
+            x,
+            y,
+            w,
+            h,
+            color: settings.whiteoutColor,
+            opacity: settings.annotateOpacity,
+          });
+          setSelected({ kind: 'overlay', id });
+        } else if (subTool === 'highlight' && w > 0.01 && h > 0.006) {
+          const id = uid('hl');
+          addOverlay(currentPage.id, {
+            id,
             kind: 'highlight',
             x,
             y,
             w,
             h,
-            color: settings.annotateColor,
-            opacity: 0.35,
+            color: settings.annotateColor === '#111827' ? '#facc15' : settings.annotateColor,
+            opacity: Math.min(0.65, settings.annotateOpacity === 1 ? 0.35 : settings.annotateOpacity),
           });
-        } else {
+          setSelected({ kind: 'overlay', id });
+        } else if ((subTool === 'rect' || subTool === 'ellipse') && w > 0.01 && h > 0.008) {
+          const id = uid(subTool);
           addOverlay(currentPage.id, {
-            id: uid('shp'),
-            kind: sub,
+            id,
+            kind: subTool,
             x,
             y,
             w,
             h,
             color: settings.annotateColor,
             strokeWidth: settings.annotateStrokeWidth,
+            opacity: settings.annotateOpacity,
           });
+          setSelected({ kind: 'overlay', id });
         }
       }
     }
 
-    setDragStart(null);
-    setDragCurrent(null);
-    setFreehandPoints([]);
+    setInteraction(null);
+  };
+
+  const startMoveOverlay = (e: React.PointerEvent, ov: PageOverlay) => {
+    e.stopPropagation();
+    setSelected({ kind: 'overlay', id: ov.id });
+    const pt = getNormalizedCoords(e.clientX, e.clientY);
+    switch (ov.kind) {
+      case 'line':
+      case 'arrow':
+        setInteraction({
+          mode: 'move',
+          target: { kind: 'overlay', id: ov.id },
+          start: pt,
+          initialLine: { x1: ov.x1, y1: ov.y1, x2: ov.x2, y2: ov.y2 },
+          moved: false,
+        });
+        break;
+      case 'freehand':
+        setInteraction({
+          mode: 'move',
+          target: { kind: 'overlay', id: ov.id },
+          start: pt,
+          initialPoints: ov.points.map((p) => ({ ...p })),
+          moved: false,
+        });
+        break;
+      default:
+        setInteraction({
+          mode: 'move',
+          target: { kind: 'overlay', id: ov.id },
+          start: pt,
+          initialBox: { x: ov.x, y: ov.y, w: ov.w ?? 0.2, h: ov.h ?? 0.05 },
+          moved: false,
+        });
+        break;
+    }
+  };
+
+  const startResize = (
+    e: React.PointerEvent,
+    target: NonNullable<SelectedTarget>,
+    box: { x: number; y: number; w: number; h: number; fontSize?: number }
+  ) => {
+    e.stopPropagation();
+    pushHistorySnapshot();
+    const pt = getNormalizedCoords(e.clientX, e.clientY);
+    setInteraction({
+      mode: 'resize',
+      target,
+      start: pt,
+      initialBox: box,
+    });
   };
 
   // Crop preview overlay for Rotate & Crop
-  const activeCrop =
-    activeTool === 'rotate-crop' ? settings.cropMargins : currentPage.crop;
+  const activeCrop = activeTool === 'rotate-crop' ? settings.cropMargins : currentPage.crop;
+
+  const selectedOverlay =
+    selected?.kind === 'overlay'
+      ? pageOverlays.find((o) => o.id === selected.id) ?? null
+      : null;
+  const selectedBlock =
+    selected?.kind === 'text-block'
+      ? textBlocks.find((b) => b.id === selected.id) ?? null
+      : null;
 
   return (
     <div className="h-full flex flex-col gap-3">
       {/* Canvas toolbar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl surface-panel border border-subtle shrink-0">
+      <div className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 rounded-xl surface-elevated border border-subtle shrink-0">
         <div className="flex items-center gap-1.5">
           <button
             type="button"
             disabled={activeIdx <= 0}
             onClick={() => setActivePageId(activePages[activeIdx - 1]?.id ?? null)}
-            className="p-1.5 rounded-md surface-elevated border border-subtle disabled:opacity-40 text-primary"
+            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-primary"
             title="Previous page"
           >
             <ChevronLeft className="w-3.5 h-3.5" />
@@ -268,19 +568,49 @@ export function PageCanvasEditor() {
             type="button"
             disabled={activeIdx >= activePages.length - 1}
             onClick={() => setActivePageId(activePages[activeIdx + 1]?.id ?? null)}
-            className="p-1.5 rounded-md surface-elevated border border-subtle disabled:opacity-40 text-primary"
+            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-primary"
             title="Next page"
           >
             <ChevronRight className="w-3.5 h-3.5" />
           </button>
         </div>
 
+        {/* Selected Element Quick Actions + Undo/Redo */}
         <div className="flex items-center gap-1.5">
+          {(selectedOverlay || selectedBlock) && (
+            <div className="flex items-center gap-1 pr-2 mr-1 border-r border-subtle">
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedBlock) duplicateTextBlock(currentPage.id, selectedBlock.id);
+                  else if (selectedOverlay) duplicateOverlay(currentPage.id, selectedOverlay.id);
+                }}
+                className="px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-strong text-[11px] text-primary flex items-center gap-1"
+                title="Duplicate selected element"
+              >
+                <Copy className="w-3 h-3" /> Duplicate
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (selectedBlock) deleteTextBlock(currentPage.id, selectedBlock.id);
+                  else if (selectedOverlay) removeOverlay(currentPage.id, selectedOverlay.id);
+                  setSelected(null);
+                  setEditingId(null);
+                }}
+                className="px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-[#F43F5E]/60 text-[11px] text-[#F43F5E] flex items-center gap-1"
+                title="Delete selected element (Del)"
+              >
+                <Trash2 className="w-3 h-3" /> Delete
+              </button>
+            </div>
+          )}
+
           <button
             type="button"
             disabled={past.length === 0}
             onClick={undo}
-            className="p-1.5 rounded-md surface-elevated border border-subtle disabled:opacity-40 text-secondary hover:text-primary"
+            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-secondary hover:text-primary"
             title="Undo (Ctrl/Cmd+Z)"
           >
             <Undo2 className="w-3.5 h-3.5" />
@@ -289,19 +619,23 @@ export function PageCanvasEditor() {
             type="button"
             disabled={future.length === 0}
             onClick={redo}
-            className="p-1.5 rounded-md surface-elevated border border-subtle disabled:opacity-40 text-secondary hover:text-primary"
+            className="p-1.5 rounded-lg surface-panel border border-subtle disabled:opacity-40 text-secondary hover:text-primary"
             title="Redo (Ctrl/Cmd+Shift+Z)"
           >
             <Redo2 className="w-3.5 h-3.5" />
           </button>
 
-          {pageOverlays.length > 0 && (
+          {(pageOverlays.length > 0 || modifiedBlocks.length > 0 || deletedBlocks.length > 0) && (
             <button
               type="button"
-              onClick={() => clearPageOverlays(currentPage.id)}
-              className="px-2 py-1 rounded-md surface-elevated border border-subtle hover:border-rose-500/50 text-xs text-rose-400 flex items-center gap-1"
+              onClick={() => {
+                clearPageOverlays(currentPage.id);
+                setSelected(null);
+                setEditingId(null);
+              }}
+              className="px-2 py-1 rounded-lg surface-panel border border-subtle hover:border-[#F43F5E]/50 text-[11px] text-[#F43F5E] flex items-center gap-1"
             >
-              <Trash2 className="w-3 h-3" /> Clear ({pageOverlays.length})
+              <Trash2 className="w-3 h-3" /> Reset Page
             </button>
           )}
         </div>
@@ -310,7 +644,7 @@ export function PageCanvasEditor() {
           <button
             type="button"
             onClick={() => setZoom(zoom - 0.25)}
-            className="p-1.5 rounded-md surface-elevated border border-subtle text-secondary hover:text-primary"
+            className="p-1.5 rounded-lg surface-panel border border-subtle text-secondary hover:text-primary"
             title="Zoom out"
           >
             <ZoomOut className="w-3.5 h-3.5" />
@@ -321,7 +655,7 @@ export function PageCanvasEditor() {
           <button
             type="button"
             onClick={() => setZoom(zoom + 0.25)}
-            className="p-1.5 rounded-md surface-elevated border border-subtle text-secondary hover:text-primary"
+            className="p-1.5 rounded-lg surface-panel border border-subtle text-secondary hover:text-primary"
             title="Zoom in"
           >
             <ZoomIn className="w-3.5 h-3.5" />
@@ -330,31 +664,158 @@ export function PageCanvasEditor() {
       </div>
 
       {/* Interactive Stage */}
-      <div className="flex-1 overflow-auto flex items-start justify-center p-4 rounded-xl surface-elevated border border-subtle">
+      <div className="flex-1 overflow-auto flex items-start justify-center p-4 rounded-xl surface-elevated/50 border border-subtle">
         <div
           ref={stageRef}
-          onPointerDown={handlePointerDown}
-          onPointerMove={handlePointerMove}
-          onPointerUp={handlePointerUp}
+          onPointerDown={handleStagePointerDown}
+          onPointerMove={handleStagePointerMove}
+          onPointerUp={handleStagePointerUp}
           style={{ width: displayW, height: displayH }}
           className={`relative bg-white shadow-2xl shrink-0 select-none overflow-hidden ${
-            isInteractiveOverlayTool ? 'cursor-crosshair touch-none' : ''
+            isDrawingMode
+              ? subTool === 'text'
+                ? 'cursor-text touch-none'
+                : 'cursor-crosshair touch-none'
+              : 'cursor-default'
           }`}
         >
           {renderedSrc?.dataUrl && (
             <img
               src={renderedSrc.dataUrl}
               alt={`Page ${activeIdx + 1}`}
+              data-stage-bg="true"
               className="w-full h-full object-contain pointer-events-none"
               draggable={false}
             />
           )}
 
           {rendering && (
-            <div className="absolute inset-0 bg-slate-900/15 flex items-center justify-center text-xs text-slate-700 font-medium">
+            <div className="absolute inset-0 bg-black/15 flex items-center justify-center text-xs text-zinc-800 font-medium">
               Rendering page...
             </div>
           )}
+
+          {/* Background masks for deleted & modified original PDF text blocks */}
+          {isEditPdf &&
+            [...deletedBlocks, ...modifiedBlocks].map((b) => (
+              <div
+                key={`mask-${b.id}`}
+                style={{
+                  left: `${b.origX * 100}%`,
+                  top: `${b.origY * 100}%`,
+                  width: `${b.origW * 100}%`,
+                  height: `${b.origH * 100}%`,
+                  backgroundColor: b.bgColor || '#ffffff',
+                }}
+                className="absolute pointer-events-none"
+              />
+            ))}
+
+          {/* Interactive Extracted PDF Text Blocks (Click-to-Edit) */}
+          {isEditPdf &&
+            (subTool === 'edit-text' || subTool === 'select') &&
+            textBlocks.map((b) => {
+              const isSelected =
+                selected?.kind === 'text-block' && selected.id === b.id;
+              const isEditing = editingId === b.id;
+              const isHovered = hoveredBlockId === b.id;
+
+              return (
+                <div
+                  key={b.id}
+                  onMouseEnter={() => setHoveredBlockId(b.id)}
+                  onMouseLeave={() =>
+                    setHoveredBlockId((curr) => (curr === b.id ? null : curr))
+                  }
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    setSelected({ kind: 'text-block', id: b.id });
+                    if (isEditing) return;
+                    const pt = getNormalizedCoords(e.clientX, e.clientY);
+                    setInteraction({
+                      mode: 'move',
+                      target: { kind: 'text-block', id: b.id },
+                      start: pt,
+                      initialBox: { x: b.x, y: b.y, w: b.w, h: b.h },
+                      moved: false,
+                    });
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelected({ kind: 'text-block', id: b.id });
+                    setEditingId(b.id);
+                  }}
+                  style={{
+                    left: `${b.x * 100}%`,
+                    top: `${b.y * 100}%`,
+                    minWidth: `${b.w * 100}%`,
+                    minHeight: `${b.h * 100}%`,
+                  }}
+                  className={`absolute rounded-xs transition-colors ${
+                    isSelected
+                      ? 'ring-2 ring-[#8B5CF6] bg-[#8B5CF6]/5 z-20'
+                      : isHovered
+                      ? 'border border-dashed border-[#8B5CF6]/80 bg-[#8B5CF6]/10 z-10 cursor-text'
+                      : 'border border-transparent z-10'
+                  }`}
+                >
+                  {isEditing ? (
+                    <textarea
+                      autoFocus
+                      value={b.text}
+                      onFocus={() => pushHistorySnapshot()}
+                      onChange={(e) =>
+                        updateTextBlock(currentPage.id, b.id, {
+                          text: e.target.value,
+                        })
+                      }
+                      onPointerDown={(e) => e.stopPropagation()}
+                      style={{
+                        color: b.color,
+                        fontSize: `${b.fontSize * zoom}px`,
+                        fontFamily: fontFamilyCss(b.fontFamily),
+                        fontWeight: b.bold ? 700 : 400,
+                        fontStyle: b.italic ? 'italic' : 'normal',
+                        lineHeight: 1.2,
+                        backgroundColor: b.bgColor || '#ffffff',
+                        minWidth: `${Math.max(80, b.w * displayW + 24)}px`,
+                      }}
+                      rows={Math.max(1, b.text.split('\n').length)}
+                      className="w-full p-0.5 outline-none resize-both rounded-xs shadow-sm"
+                    />
+                  ) : b.modified ? (
+                    <div
+                      style={{
+                        color: b.color,
+                        fontSize: `${b.fontSize * zoom}px`,
+                        fontFamily: fontFamilyCss(b.fontFamily),
+                        fontWeight: b.bold ? 700 : 400,
+                        fontStyle: b.italic ? 'italic' : 'normal',
+                        lineHeight: 1.2,
+                        whiteSpace: 'pre-wrap',
+                      }}
+                      className="pointer-events-none"
+                    >
+                      {b.text}
+                    </div>
+                  ) : null}
+
+                  {isSelected && !isEditing && (
+                    <div
+                      onPointerDown={(e) =>
+                        startResize(
+                          e,
+                          { kind: 'text-block', id: b.id },
+                          { x: b.x, y: b.y, w: b.w, h: b.h, fontSize: b.fontSize }
+                        )
+                      }
+                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-[#8B5CF6] border border-white cursor-nwse-resize"
+                      title="Drag to scale text"
+                    />
+                  )}
+                </div>
+              );
+            })}
 
           {/* Live Crop Preview */}
           {activeCrop &&
@@ -363,13 +824,13 @@ export function PageCanvasEditor() {
               activeCrop.bottom > 0 ||
               activeCrop.left > 0) && (
               <div
-                className="absolute inset-0 pointer-events-none border-2 border-dashed border-sky-500"
+                className="absolute inset-0 pointer-events-none border-2 border-dashed border-[#10B981]"
                 style={{
                   borderTopWidth: `${activeCrop.top * displayH}px`,
                   borderRightWidth: `${activeCrop.right * displayW}px`,
                   borderBottomWidth: `${activeCrop.bottom * displayH}px`,
                   borderLeftWidth: `${activeCrop.left * displayW}px`,
-                  borderColor: 'rgba(14, 165, 233, 0.38)',
+                  borderColor: 'rgba(16, 185, 129, 0.35)',
                 }}
               />
             )}
@@ -450,84 +911,235 @@ export function PageCanvasEditor() {
             </div>
           )}
 
-          {/* SVG Vector Overlays */}
+          {/* SVG Vector Overlays (whiteout, highlight, shapes, lines, arrows, freehand, redaction) */}
           <svg
-            className="absolute inset-0 w-full h-full pointer-events-none"
+            className="absolute inset-0 w-full h-full pointer-events-none z-15"
             viewBox="0 0 1000 1000"
             preserveAspectRatio="none"
           >
             {pageOverlays.map((ov) => renderSvgOverlay(ov))}
-            {dragStart && dragCurrent && renderPreviewDraft(activeTool, settings.annotateSubTool, settings.annotateColor, dragStart, dragCurrent, freehandPoints)}
+            {interaction?.mode === 'draw' &&
+              renderPreviewDraft(
+                activeTool,
+                subTool,
+                subTool === 'whiteout' ? settings.whiteoutColor : settings.annotateColor,
+                settings.annotateOpacity,
+                interaction.start,
+                interaction.curr,
+                interaction.freehand
+              )}
           </svg>
 
-          {/* Interactive DOM overlays (text, signatures, and delete handles) */}
+          {/* Interactive DOM Overlay Handles (move/resize/inline edit for added elements) */}
           {pageOverlays.map((ov) => {
+            const isSel = selected?.kind === 'overlay' && selected.id === ov.id;
+
             if (ov.kind === 'text') {
+              const isEd = editingId === ov.id;
               return (
                 <div
                   key={ov.id}
+                  onPointerDown={(e) => {
+                    if (isEd) {
+                      e.stopPropagation();
+                      return;
+                    }
+                    startMoveOverlay(e, ov);
+                  }}
+                  onDoubleClick={(e) => {
+                    e.stopPropagation();
+                    setSelected({ kind: 'overlay', id: ov.id });
+                    setEditingId(ov.id);
+                  }}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelected({ kind: 'overlay', id: ov.id });
+                  }}
                   style={{
                     left: `${ov.x * 100}%`,
                     top: `${ov.y * 100}%`,
+                    minWidth: ov.w ? `${ov.w * 100}%` : undefined,
                     color: ov.color,
+                    backgroundColor:
+                      ov.bgColor && ov.bgColor !== 'transparent' ? ov.bgColor : undefined,
+                    opacity: ov.opacity ?? 1,
                     fontSize: `${ov.fontSize * zoom}px`,
+                    fontFamily: fontFamilyCss(ov.fontFamily),
+                    fontWeight: ov.bold ? 700 : 400,
+                    fontStyle: ov.italic ? 'italic' : 'normal',
                   }}
-                  className="absolute font-bold leading-none group"
+                  className={`absolute leading-tight z-20 px-1 py-0.5 rounded-xs ${
+                    isSel ? 'ring-2 ring-[#8B5CF6] cursor-move' : 'hover:ring-1 hover:ring-[#8B5CF6]/60 cursor-move'
+                  }`}
                 >
-                  <span>{ov.text}</span>
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeOverlay(currentPage.id, ov.id);
-                    }}
-                    className="ml-1 hidden group-hover:inline-flex px-1 rounded bg-rose-600 text-white text-[10px]"
-                  >
-                    ×
-                  </button>
+                  {isEd ? (
+                    <textarea
+                      autoFocus
+                      value={ov.text}
+                      onFocus={() => pushHistorySnapshot()}
+                      onChange={(e) =>
+                        updateOverlay(currentPage.id, ov.id, { text: e.target.value })
+                      }
+                      onPointerDown={(e) => e.stopPropagation()}
+                      style={{
+                        color: ov.color,
+                        fontSize: `${ov.fontSize * zoom}px`,
+                        fontFamily: fontFamilyCss(ov.fontFamily),
+                        fontWeight: ov.bold ? 700 : 400,
+                        fontStyle: ov.italic ? 'italic' : 'normal',
+                      }}
+                      rows={Math.max(1, ov.text.split('\n').length)}
+                      className="bg-transparent outline-none resize-both min-w-[110px]"
+                    />
+                  ) : (
+                    <span className="whitespace-pre-wrap">{ov.text}</span>
+                  )}
                 </div>
               );
             }
-            if (ov.kind === 'signature') {
+
+            if (ov.kind === 'signature' || ov.kind === 'image') {
               return (
                 <div
                   key={ov.id}
+                  onPointerDown={(e) => startMoveOverlay(e, ov)}
+                  style={{
+                    left: `${ov.x * 100}%`,
+                    top: `${ov.y * 100}%`,
+                    width: `${ov.w * 100}%`,
+                    height: `${ov.h * 100}%`,
+                    opacity: ov.opacity ?? 1,
+                  }}
+                  className={`absolute z-20 cursor-move ${
+                    isSel
+                      ? 'ring-2 ring-[#8B5CF6]'
+                      : 'border border-dashed border-transparent hover:border-[#8B5CF6]/60'
+                  }`}
+                >
+                  <img
+                    src={ov.dataUrl}
+                    alt={ov.kind === 'signature' ? 'Signature' : 'Inserted image'}
+                    className="w-full h-full object-contain pointer-events-none"
+                    draggable={false}
+                  />
+                  {isSel && (
+                    <div
+                      onPointerDown={(e) =>
+                        startResize(
+                          e,
+                          { kind: 'overlay', id: ov.id },
+                          { x: ov.x, y: ov.y, w: ov.w, h: ov.h }
+                        )
+                      }
+                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-[#8B5CF6] border border-white cursor-nwse-resize"
+                    />
+                  )}
+                </div>
+              );
+            }
+
+            if (
+              ov.kind === 'whiteout' ||
+              ov.kind === 'highlight' ||
+              ov.kind === 'rect' ||
+              ov.kind === 'ellipse' ||
+              ov.kind === 'redaction'
+            ) {
+              return (
+                <div
+                  key={ov.id}
+                  onPointerDown={(e) => startMoveOverlay(e, ov)}
                   style={{
                     left: `${ov.x * 100}%`,
                     top: `${ov.y * 100}%`,
                     width: `${ov.w * 100}%`,
                     height: `${ov.h * 100}%`,
                   }}
-                  className="absolute group border border-dashed border-indigo-400/60"
+                  className={`absolute z-20 cursor-move ${
+                    isSel ? 'ring-2 ring-[#8B5CF6]' : 'hover:ring-1 hover:ring-[#8B5CF6]/50'
+                  }`}
                 >
-                  <img
-                    src={ov.dataUrl}
-                    alt="Signature"
-                    className="w-full h-full object-contain pointer-events-none"
-                  />
-                  <button
-                    type="button"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      removeOverlay(currentPage.id, ov.id);
-                    }}
-                    className="absolute -top-2 -right-2 w-4 h-4 rounded-full bg-rose-600 text-white text-[10px] hidden group-hover:flex items-center justify-center"
-                  >
-                    ×
-                  </button>
+                  {isSel && (
+                    <div
+                      onPointerDown={(e) =>
+                        startResize(
+                          e,
+                          { kind: 'overlay', id: ov.id },
+                          { x: ov.x, y: ov.y, w: ov.w, h: ov.h }
+                        )
+                      }
+                      className="absolute -bottom-1.5 -right-1.5 w-3 h-3 rounded-xs bg-[#8B5CF6] border border-white cursor-nwse-resize"
+                    />
+                  )}
                 </div>
               );
             }
+
+            if (ov.kind === 'line' || ov.kind === 'arrow') {
+              const lx = Math.min(ov.x1, ov.x2);
+              const ly = Math.min(ov.y1, ov.y2);
+              const lw = Math.max(0.02, Math.abs(ov.x2 - ov.x1));
+              const lh = Math.max(0.02, Math.abs(ov.y2 - ov.y1));
+              return (
+                <div
+                  key={ov.id}
+                  onPointerDown={(e) => startMoveOverlay(e, ov)}
+                  style={{
+                    left: `${lx * 100}%`,
+                    top: `${ly * 100}%`,
+                    width: `${lw * 100}%`,
+                    height: `${lh * 100}%`,
+                  }}
+                  className={`absolute z-20 cursor-move ${
+                    isSel ? 'ring-1 ring-dashed ring-[#8B5CF6]' : ''
+                  }`}
+                />
+              );
+            }
+
             return null;
           })}
         </div>
       </div>
+
+      {/* Inline hidden file input if user clicks stage in Image mode before uploading */}
+      <input
+        ref={inlineImageInputRef}
+        type="file"
+        accept="image/png,image/jpeg,image/webp"
+        className="hidden"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          if (!f) return;
+          const r = new FileReader();
+          r.onload = () => {
+            const url = String(r.result);
+            updateSettings({ pendingImageDataUrl: url });
+            placeImageAt(url, { x: 0.5, y: 0.5 });
+          };
+          r.readAsDataURL(f);
+        }}
+      />
     </div>
   );
 }
 
 function renderSvgOverlay(ov: PageOverlay) {
+  const opacity = 'opacity' in ov && typeof ov.opacity === 'number' ? ov.opacity : 1;
+
   switch (ov.kind) {
+    case 'whiteout':
+      return (
+        <rect
+          key={ov.id}
+          x={ov.x * 1000}
+          y={ov.y * 1000}
+          width={ov.w * 1000}
+          height={ov.h * 1000}
+          fill={ov.color || '#ffffff'}
+          fillOpacity={opacity}
+        />
+      );
     case 'highlight':
       return (
         <rect
@@ -550,6 +1162,7 @@ function renderSvgOverlay(ov: PageOverlay) {
           height={ov.h * 1000}
           fill="none"
           stroke={ov.color}
+          strokeOpacity={opacity}
           strokeWidth={ov.strokeWidth * 1.5}
         />
       );
@@ -563,10 +1176,11 @@ function renderSvgOverlay(ov: PageOverlay) {
           ry={(ov.h / 2) * 1000}
           fill="none"
           stroke={ov.color}
+          strokeOpacity={opacity}
           strokeWidth={ov.strokeWidth * 1.5}
         />
       );
-    case 'arrow':
+    case 'line':
       return (
         <line
           key={ov.id}
@@ -575,16 +1189,35 @@ function renderSvgOverlay(ov: PageOverlay) {
           x2={ov.x2 * 1000}
           y2={ov.y2 * 1000}
           stroke={ov.color}
+          strokeOpacity={opacity}
           strokeWidth={ov.strokeWidth * 1.5}
           strokeLinecap="round"
         />
       );
+    case 'arrow': {
+      const dx = (ov.x2 - ov.x1) * 1000;
+      const dy = (ov.y2 - ov.y1) * 1000;
+      const angle = Math.atan2(dy, dx);
+      const len = 18;
+      const ax1 = ov.x2 * 1000 - len * Math.cos(angle - Math.PI / 6);
+      const ay1 = ov.y2 * 1000 - len * Math.sin(angle - Math.PI / 6);
+      const ax2 = ov.x2 * 1000 - len * Math.cos(angle + Math.PI / 6);
+      const ay2 = ov.y2 * 1000 - len * Math.sin(angle + Math.PI / 6);
+      return (
+        <g key={ov.id} stroke={ov.color} strokeOpacity={opacity} strokeWidth={ov.strokeWidth * 1.5} strokeLinecap="round">
+          <line x1={ov.x1 * 1000} y1={ov.y1 * 1000} x2={ov.x2 * 1000} y2={ov.y2 * 1000} />
+          <line x1={ov.x2 * 1000} y1={ov.y2 * 1000} x2={ax1} y2={ay1} />
+          <line x1={ov.x2 * 1000} y1={ov.y2 * 1000} x2={ax2} y2={ay2} />
+        </g>
+      );
+    }
     case 'freehand':
       return (
         <polyline
           key={ov.id}
           fill="none"
           stroke={ov.color}
+          strokeOpacity={opacity}
           strokeWidth={ov.strokeWidth * 1.5}
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -614,6 +1247,7 @@ function renderPreviewDraft(
   activeTool: string,
   subTool: string,
   color: string,
+  opacity: number,
   start: { x: number; y: number },
   curr: { x: number; y: number },
   freehand: Array<{ x: number; y: number }>
@@ -642,12 +1276,13 @@ function renderPreviewDraft(
       <polyline
         fill="none"
         stroke={color}
+        strokeOpacity={opacity}
         strokeWidth={3}
         points={freehand.map((p) => `${p.x * 1000},${p.y * 1000}`).join(' ')}
       />
     );
   }
-  if (subTool === 'arrow') {
+  if (subTool === 'line' || subTool === 'arrow') {
     return (
       <line
         x1={start.x * 1000}
@@ -655,7 +1290,37 @@ function renderPreviewDraft(
         x2={curr.x * 1000}
         y2={curr.y * 1000}
         stroke={color}
+        strokeOpacity={opacity}
         strokeWidth={3}
+      />
+    );
+  }
+  if (subTool === 'whiteout') {
+    return (
+      <rect
+        x={x}
+        y={y}
+        width={w}
+        height={h}
+        fill={color}
+        fillOpacity={opacity}
+        stroke="#8B5CF6"
+        strokeWidth={1.5}
+        strokeDasharray="4 4"
+      />
+    );
+  }
+  if (subTool === 'ellipse') {
+    return (
+      <ellipse
+        cx={x + w / 2}
+        cy={y + h / 2}
+        rx={w / 2}
+        ry={h / 2}
+        fill="none"
+        stroke={color}
+        strokeOpacity={opacity}
+        strokeWidth={2}
       />
     );
   }
@@ -665,9 +1330,10 @@ function renderPreviewDraft(
       y={y}
       width={w}
       height={h}
-      fill={subTool === 'highlight' ? color : 'none'}
-      fillOpacity={subTool === 'highlight' ? 0.3 : 0}
-      stroke={color}
+      fill={subTool === 'highlight' ? (color === '#111827' ? '#facc15' : color) : 'none'}
+      fillOpacity={subTool === 'highlight' ? 0.35 : 0}
+      stroke={subTool === 'highlight' ? 'none' : color}
+      strokeOpacity={opacity}
       strokeWidth={2}
     />
   );

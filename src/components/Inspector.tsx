@@ -43,6 +43,11 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
     clearPageSelection,
     imageQueue,
     overlays,
+    extractedTextBlocks,
+    selectedEditElement,
+    updateTextBlock,
+    updateOverlay,
+    pushHistorySnapshot,
     settings,
     updateSettings,
     rotatePage,
@@ -65,6 +70,16 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
   const activePages = pages.filter((p) => !p.deleted);
   const currentPage = activePages.find((p) => p.id === activePageId) ?? activePages[0];
   const currentOverlays = currentPage ? overlays[currentPage.id] ?? [] : [];
+  const currentBlocks = currentPage ? extractedTextBlocks[currentPage.id] ?? [] : [];
+  const selectedTextBlock =
+    selectedEditElement?.kind === 'text-block'
+      ? currentBlocks.find((b) => b.id === selectedEditElement.id && !b.deleted) ?? null
+      : null;
+  const selectedOverlayItem =
+    selectedEditElement?.kind === 'overlay'
+      ? currentOverlays.find((o) => o.id === selectedEditElement.id) ?? null
+      : null;
+  const modifiedBlockCount = currentBlocks.filter((b) => b.modified || b.deleted).length;
   const totalRedactions = Object.values(overlays)
     .flat()
     .filter((o) => o.kind === 'redaction').length;
@@ -541,104 +556,381 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
           </div>
         )}
 
-        {activeTool === 'annotate' && (
-          <div className="space-y-3">
-            <div className="grid grid-cols-3 gap-1.5">
-              {(
-                [
-                  ['highlight', 'Highlight'],
-                  ['text', 'Text'],
-                  ['rect', 'Box'],
-                  ['ellipse', 'Circle'],
-                  ['arrow', 'Arrow'],
-                  ['freehand', 'Draw'],
-                ] as const
-              ).map(([tool, label]) => (
-                <button
-                  key={tool}
-                  type="button"
-                  onClick={() => updateSettings({ annotateSubTool: tool })}
-                  className={`py-1.5 rounded-md border text-[11px] font-medium ${
-                    settings.annotateSubTool === tool
-                      ? 'bg-violet-500/20 border-violet-500 text-violet-300'
-                      : 'surface-elevated border-subtle text-secondary'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+        {activeTool === 'annotate' && (() => {
+          const isEditingTextBlock = Boolean(selectedTextBlock);
+          const isEditingTextOverlay = selectedOverlayItem?.kind === 'text';
+          const activeFontFamily = isEditingTextBlock
+            ? selectedTextBlock!.fontFamily
+            : isEditingTextOverlay
+            ? selectedOverlayItem!.fontFamily ?? 'sans'
+            : settings.annotateFontFamily;
+          const activeFontSize = isEditingTextBlock
+            ? selectedTextBlock!.fontSize
+            : isEditingTextOverlay
+            ? selectedOverlayItem!.fontSize
+            : settings.annotateFontSize;
+          const activeBold = isEditingTextBlock
+            ? selectedTextBlock!.bold
+            : isEditingTextOverlay
+            ? selectedOverlayItem!.bold ?? false
+            : settings.annotateBold;
+          const activeItalic = isEditingTextBlock
+            ? selectedTextBlock!.italic
+            : isEditingTextOverlay
+            ? selectedOverlayItem!.italic ?? false
+            : settings.annotateItalic;
+          const activeColor = isEditingTextBlock
+            ? selectedTextBlock!.color
+            : selectedOverlayItem && 'color' in selectedOverlayItem
+            ? selectedOverlayItem.color
+            : settings.annotateColor;
+          const activeBgColor = isEditingTextOverlay
+            ? selectedOverlayItem!.bgColor ?? 'transparent'
+            : settings.annotateBgColor;
 
-            {settings.annotateSubTool === 'text' && (
-              <div className="space-y-1">
-                <label className="block text-[11px] text-secondary">
-                  Text to place on click
-                </label>
-                <input
-                  type="text"
-                  value={settings.annotateTextDraft}
-                  onChange={(e) => updateSettings({ annotateTextDraft: e.target.value })}
-                  className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
-                />
-              </div>
-            )}
+          const applyTextStyle = (patch: {
+            fontFamily?: 'sans' | 'serif' | 'mono';
+            fontSize?: number;
+            bold?: boolean;
+            italic?: boolean;
+            color?: string;
+            bgColor?: string;
+          }) => {
+            updateSettings({
+              ...(patch.fontFamily ? { annotateFontFamily: patch.fontFamily } : {}),
+              ...(patch.fontSize ? { annotateFontSize: patch.fontSize } : {}),
+              ...(typeof patch.bold === 'boolean' ? { annotateBold: patch.bold } : {}),
+              ...(typeof patch.italic === 'boolean' ? { annotateItalic: patch.italic } : {}),
+              ...(patch.color ? { annotateColor: patch.color } : {}),
+              ...(patch.bgColor ? { annotateBgColor: patch.bgColor } : {}),
+            });
+            if (currentPage && selectedTextBlock) {
+              updateTextBlock(currentPage.id, selectedTextBlock.id, patch, true);
+            } else if (currentPage && selectedOverlayItem?.kind === 'text') {
+              pushHistorySnapshot();
+              updateOverlay(currentPage.id, selectedOverlayItem.id, patch);
+            } else if (currentPage && selectedOverlayItem && patch.color && 'color' in selectedOverlayItem) {
+              pushHistorySnapshot();
+              updateOverlay(currentPage.id, selectedOverlayItem.id, { color: patch.color });
+            }
+          };
 
-            <div className="space-y-1">
-              <label className="block text-[11px] text-secondary">Color</label>
-              <div className="flex items-center gap-2">
-                {['#facc15', '#ef4444', '#3b82f6', '#10b981', '#0f172a'].map((c) => (
+          const subTools = [
+            ['edit-text', 'Edit Text'],
+            ['select', 'Select'],
+            ['text', 'Add Text'],
+            ['whiteout', 'Whiteout'],
+            ['image', 'Image'],
+            ['freehand', 'Pen'],
+            ['highlight', 'Highlight'],
+            ['rect', 'Rect'],
+            ['ellipse', 'Circle'],
+            ['line', 'Line'],
+            ['arrow', 'Arrow'],
+          ] as const;
+
+          const showTextControls =
+            settings.annotateSubTool === 'edit-text' ||
+            settings.annotateSubTool === 'text' ||
+            isEditingTextBlock ||
+            isEditingTextOverlay;
+
+          const showStrokeControls = ['freehand', 'rect', 'ellipse', 'line', 'arrow'].includes(
+            settings.annotateSubTool
+          );
+
+          return (
+            <div className="space-y-3">
+              {/* Sub-tool Selector Grid */}
+              <div className="grid grid-cols-3 gap-1">
+                {subTools.map(([tool, label]) => (
                   <button
-                    key={c}
+                    key={tool}
                     type="button"
-                    onClick={() => updateSettings({ annotateColor: c })}
-                    className={`w-6 h-6 rounded-full border ${
-                      settings.annotateColor === c
-                        ? 'ring-2 ring-indigo-400 border-white'
-                        : 'border-slate-500'
+                    onClick={() => updateSettings({ annotateSubTool: tool })}
+                    className={`py-1.5 px-1 rounded-lg border text-[11px] font-medium transition-colors truncate ${
+                      settings.annotateSubTool === tool
+                        ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                        : 'surface-elevated border-subtle text-secondary hover:text-primary'
                     }`}
-                    style={{ backgroundColor: c }}
-                  />
+                  >
+                    {label}
+                  </button>
                 ))}
               </div>
-            </div>
 
-            <div className="space-y-1">
-              <div className="flex justify-between text-[11px] text-secondary">
+              {settings.annotateSubTool === 'edit-text' && !selectedTextBlock && (
+                <p className="text-[11px] text-secondary leading-relaxed p-2.5 rounded-lg surface-elevated border border-subtle">
+                  Hover any existing PDF text on the page and click to edit its
+                  wording, font, size, or color, or drag to reposition.
+                </p>
+              )}
+
+              {/* Image Upload when Insert Image active */}
+              {settings.annotateSubTool === 'image' && (
+                <div className="space-y-2">
+                  <label className="block p-3 rounded-lg border border-dashed border-strong text-center text-xs text-secondary hover:border-[#8B5CF6] cursor-pointer">
+                    {settings.pendingImageDataUrl
+                      ? 'Change Image / Stamp (click page to place)'
+                      : 'Upload PNG, JPG, or WebP Image'}
+                    <input
+                      type="file"
+                      accept="image/png,image/jpeg,image/webp"
+                      className="hidden"
+                      onChange={(e) => {
+                        const f = e.target.files?.[0];
+                        if (!f) return;
+                        const r = new FileReader();
+                        r.onload = () =>
+                          updateSettings({ pendingImageDataUrl: String(r.result) });
+                        r.readAsDataURL(f);
+                      }}
+                    />
+                  </label>
+                  {settings.pendingImageDataUrl && (
+                    <div className="p-1.5 rounded-lg bg-white border border-subtle">
+                      <img
+                        src={settings.pendingImageDataUrl}
+                        alt="Stamp preview"
+                        className="max-h-14 mx-auto object-contain"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Whiteout Color */}
+              {settings.annotateSubTool === 'whiteout' && (
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-secondary">Whiteout Fill Color</span>
+                    <input
+                      type="color"
+                      value={settings.whiteoutColor}
+                      onChange={(e) => updateSettings({ whiteoutColor: e.target.value })}
+                      className="w-7 h-5 rounded bg-transparent cursor-pointer"
+                    />
+                  </div>
+                  <div className="flex gap-1.5">
+                    {['#ffffff', '#f8fafc', '#fef9c3', '#000000'].map((c) => (
+                      <button
+                        key={c}
+                        type="button"
+                        onClick={() => updateSettings({ whiteoutColor: c })}
+                        className={`w-5 h-5 rounded border ${
+                          settings.whiteoutColor === c
+                            ? 'ring-2 ring-[#8B5CF6] border-white'
+                            : 'border-strong'
+                        }`}
+                        style={{ backgroundColor: c }}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Text Formatting Controls (existing or new text) */}
+              {showTextControls && (
+                <div className="space-y-2.5 pt-1 border-t border-subtle">
+                  {settings.annotateSubTool === 'text' && !isEditingTextOverlay && (
+                    <div className="space-y-1">
+                      <label className="block text-[11px] text-secondary">
+                        Default New Text
+                      </label>
+                      <input
+                        type="text"
+                        value={settings.annotateTextDraft}
+                        onChange={(e) =>
+                          updateSettings({ annotateTextDraft: e.target.value })
+                        }
+                        className="w-full px-2.5 py-1.5 rounded-md surface-elevated border border-subtle text-primary"
+                      />
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-3 gap-1">
+                    {(['sans', 'serif', 'mono'] as const).map((fam) => (
+                      <button
+                        key={fam}
+                        type="button"
+                        onClick={() => applyTextStyle({ fontFamily: fam })}
+                        className={`py-1 rounded border text-[11px] capitalize ${
+                          activeFontFamily === fam
+                            ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                            : 'surface-elevated border-subtle text-secondary'
+                        }`}
+                      >
+                        {fam}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => applyTextStyle({ bold: !activeBold })}
+                      className={`px-2.5 py-1 rounded border text-xs font-bold ${
+                        activeBold
+                          ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                          : 'surface-elevated border-subtle text-secondary'
+                      }`}
+                    >
+                      B
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => applyTextStyle({ italic: !activeItalic })}
+                      className={`px-2.5 py-1 rounded border text-xs italic font-serif ${
+                        activeItalic
+                          ? 'bg-[#8B5CF6]/20 border-[#8B5CF6] text-[#8B5CF6]'
+                          : 'surface-elevated border-subtle text-secondary'
+                      }`}
+                    >
+                      I
+                    </button>
+
+                    <div className="flex-1 flex items-center gap-1.5 pl-1">
+                      <span className="text-[11px] text-secondary">Size</span>
+                      <input
+                        type="number"
+                        min={6}
+                        max={72}
+                        value={Math.round(activeFontSize)}
+                        onChange={(e) =>
+                          applyTextStyle({
+                            fontSize: Math.max(6, Math.min(72, parseInt(e.target.value, 10) || 12)),
+                          })
+                        }
+                        className="w-full px-2 py-1 rounded surface-elevated border border-subtle text-primary text-xs font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  {(settings.annotateSubTool === 'text' || isEditingTextOverlay) && (
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-[11px] text-secondary">Text Box Fill</span>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => applyTextStyle({ bgColor: 'transparent' })}
+                          className={`px-2 py-0.5 rounded border text-[10px] ${
+                            activeBgColor === 'transparent'
+                              ? 'border-[#8B5CF6] text-[#8B5CF6]'
+                              : 'border-subtle text-secondary'
+                          }`}
+                        >
+                          None
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => applyTextStyle({ bgColor: '#ffffff' })}
+                          className={`w-5 h-5 rounded border bg-white ${
+                            activeBgColor === '#ffffff' ? 'ring-2 ring-[#8B5CF6]' : 'border-strong'
+                          }`}
+                          title="White background"
+                        />
+                        <input
+                          type="color"
+                          value={activeBgColor === 'transparent' ? '#fef9c3' : activeBgColor}
+                          onChange={(e) => applyTextStyle({ bgColor: e.target.value })}
+                          className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Shared Color Palette */}
+              {settings.annotateSubTool !== 'whiteout' &&
+                settings.annotateSubTool !== 'image' && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] text-secondary">
+                        {showTextControls ? 'Text Color' : 'Color'}
+                      </span>
+                      <input
+                        type="color"
+                        value={activeColor}
+                        onChange={(e) => applyTextStyle({ color: e.target.value })}
+                        className="w-6 h-5 rounded bg-transparent cursor-pointer"
+                      />
+                    </div>
+                    <div className="flex items-center gap-1.5">
+                      {['#111827', '#ef4444', '#2563eb', '#10b981', '#facc15', '#8b5cf6'].map(
+                        (c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => applyTextStyle({ color: c })}
+                            className={`w-5 h-5 rounded-full border ${
+                              activeColor.toLowerCase() === c
+                                ? 'ring-2 ring-[#8B5CF6] border-white'
+                                : 'border-strong'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        )
+                      )}
+                    </div>
+                  </div>
+                )}
+
+              {/* Stroke Width & Opacity */}
+              {showStrokeControls && (
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[11px] text-secondary">
+                    <span>Stroke Width</span>
+                    <span>{settings.annotateStrokeWidth}px</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={1}
+                    max={12}
+                    value={settings.annotateStrokeWidth}
+                    onChange={(e) =>
+                      updateSettings({
+                        annotateStrokeWidth: parseInt(e.target.value, 10),
+                      })
+                    }
+                    className="w-full accent-[#8B5CF6]"
+                  />
+                </div>
+              )}
+
+              <div className="space-y-1">
+                <div className="flex justify-between text-[11px] text-secondary">
+                  <span>Opacity</span>
+                  <span>{Math.round(settings.annotateOpacity * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  min={0.1}
+                  max={1}
+                  step={0.05}
+                  value={settings.annotateOpacity}
+                  onChange={(e) => {
+                    const opacity = parseFloat(e.target.value);
+                    updateSettings({ annotateOpacity: opacity });
+                    if (currentPage && selectedOverlayItem) {
+                      updateOverlay(currentPage.id, selectedOverlayItem.id, { opacity });
+                    }
+                  }}
+                  className="w-full accent-[#8B5CF6]"
+                />
+              </div>
+
+              <div className="text-[11px] text-muted flex justify-between pt-1 border-t border-subtle">
                 <span>
-                  {settings.annotateSubTool === 'text' ? 'Font Size' : 'Stroke Width'}
+                  Text edits: <strong className="text-primary">{modifiedBlockCount}</strong>
                 </span>
                 <span>
-                  {settings.annotateSubTool === 'text'
-                    ? `${settings.annotateFontSize}px`
-                    : `${settings.annotateStrokeWidth}px`}
+                  Added elements: <strong className="text-primary">{currentOverlays.length}</strong>
                 </span>
               </div>
-              <input
-                type="range"
-                min={settings.annotateSubTool === 'text' ? 10 : 1}
-                max={settings.annotateSubTool === 'text' ? 36 : 10}
-                value={
-                  settings.annotateSubTool === 'text'
-                    ? settings.annotateFontSize
-                    : settings.annotateStrokeWidth
-                }
-                onChange={(e) => {
-                  const v = parseInt(e.target.value, 10);
-                  if (settings.annotateSubTool === 'text') {
-                    updateSettings({ annotateFontSize: v });
-                  } else {
-                    updateSettings({ annotateStrokeWidth: v });
-                  }
-                }}
-                className="w-full accent-violet-500"
-              />
             </div>
-
-            <div className="text-[11px] text-muted">
-              Markups on this page: <strong className="text-primary">{currentOverlays.length}</strong>
-            </div>
-          </div>
-        )}
+          );
+        })()}
 
         {activeTool === 'sign' && (
           <div className="space-y-3">

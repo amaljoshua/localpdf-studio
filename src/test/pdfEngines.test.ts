@@ -11,7 +11,13 @@ import {
 } from '../engines/organizeEngine';
 import { runApplyOverlays, runPageNumbers, runWatermark } from '../engines/editEngine';
 import { runProtectPdf, runScrubMetadata } from '../engines/securityEngine';
-import type { LoadedPdfFile, PageItem, PageOverlay, ToolSettings } from '../types/pdf';
+import type {
+  ExtractedTextBlock,
+  LoadedPdfFile,
+  PageItem,
+  PageOverlay,
+  ToolSettings,
+} from '../types/pdf';
 
 const BASE_SETTINGS: ToolSettings = {
   splitMode: 'every-n',
@@ -30,11 +36,18 @@ const BASE_SETTINGS: ToolSettings = {
   exportImageDpiScale: 1.5,
   flattenForms: true,
   flattenRasterizeFallback: false,
-  annotateSubTool: 'highlight',
-  annotateColor: '#facc15',
+  annotateSubTool: 'edit-text',
+  annotateColor: '#111827',
+  annotateBgColor: 'transparent',
   annotateStrokeWidth: 3,
+  annotateOpacity: 1,
   annotateFontSize: 16,
+  annotateFontFamily: 'sans',
+  annotateBold: false,
+  annotateItalic: false,
   annotateTextDraft: 'Note',
+  whiteoutColor: '#ffffff',
+  pendingImageDataUrl: null,
   signatureDataUrl: null,
   signaturePlacementSize: 0.28,
   pnPosition: 'bottom-center',
@@ -164,15 +177,84 @@ describe('PDF processing engines', () => {
     const { file, pages } = await makeFixture();
     const overlays: Record<string, PageOverlay[]> = {
       [pages[0].id]: [
-        { id: 'o1', kind: 'text', x: 0.1, y: 0.2, text: 'Approved', fontSize: 14, color: '#ef4444' },
+        {
+          id: 'o1',
+          kind: 'text',
+          x: 0.1,
+          y: 0.2,
+          text: 'Approved',
+          fontSize: 14,
+          fontFamily: 'serif',
+          bold: true,
+          italic: true,
+          bgColor: '#fef9c3',
+          color: '#ef4444',
+        },
         { id: 'o2', kind: 'highlight', x: 0.1, y: 0.3, w: 0.4, h: 0.05, color: '#facc15', opacity: 0.35 },
         { id: 'o3', kind: 'rect', x: 0.2, y: 0.4, w: 0.2, h: 0.1, color: '#3b82f6', strokeWidth: 2 },
+        { id: 'o4', kind: 'whiteout', x: 0.5, y: 0.5, w: 0.2, h: 0.06, color: '#ffffff' },
+        { id: 'o5', kind: 'line', x1: 0.1, y1: 0.6, x2: 0.4, y2: 0.6, color: '#10b981', strokeWidth: 2 },
       ],
     };
 
-    const annotated = await runApplyOverlays('annotate', [file], pages, overlays);
+    const editedBlocks: Record<string, ExtractedTextBlock[]> = {
+      [pages[0].id]: [
+        {
+          id: 'tb1',
+          originalText: 'Old Headline',
+          text: 'Updated Headline',
+          origX: 0.1,
+          origY: 0.1,
+          origW: 0.4,
+          origH: 0.04,
+          x: 0.1,
+          y: 0.1,
+          w: 0.45,
+          h: 0.04,
+          fontSize: 16,
+          fontFamily: 'sans',
+          bold: true,
+          italic: false,
+          color: '#111827',
+          bgColor: '#ffffff',
+          modified: true,
+          deleted: false,
+        },
+        {
+          id: 'tb2',
+          originalText: 'Removed Line',
+          text: 'Removed Line',
+          origX: 0.1,
+          origY: 0.16,
+          origW: 0.3,
+          origH: 0.03,
+          x: 0.1,
+          y: 0.16,
+          w: 0.3,
+          h: 0.03,
+          fontSize: 12,
+          fontFamily: 'mono',
+          bold: false,
+          italic: false,
+          color: '#111827',
+          bgColor: '#ffffff',
+          modified: true,
+          deleted: true,
+        },
+      ],
+    };
+
+    const annotated = await runApplyOverlays(
+      'annotate',
+      [file],
+      pages,
+      overlays,
+      undefined,
+      editedBlocks
+    );
     expect(annotated.isPdf).toBe(true);
     expect(annotated.bytes!.byteLength).toBeGreaterThan(0);
+    expect(annotated.summary).toContain('7 edit elements');
 
     const numbered = await runPageNumbers([file], pages, BASE_SETTINGS);
     expect((await PDFDocument.load(numbered.bytes!)).getPageCount()).toBe(3);

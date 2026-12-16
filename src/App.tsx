@@ -1,24 +1,31 @@
 import { useEffect, useRef, useState } from 'react';
 import { CommandPalette } from './components/CommandPalette';
+import { HomeDirectory } from './components/HomeDirectory';
 import { Inspector } from './components/Inspector';
 import { MainStage } from './components/MainStage';
 import { ShareModal } from './components/ShareModal';
-import { ToolDock } from './components/ToolDock';
 import { TopBar } from './components/TopBar';
 import { TOOL_MAP } from './data/tools';
 import { useStudioStore } from './store/useStudioStore';
+import type { ToolId } from './types/pdf';
 
 export function App() {
   const {
     activeTool,
+    setActiveTool,
     loadFiles,
     setCommandPaletteOpen,
     undo,
     redo,
   } = useStudioStore();
 
-  const [mobileDockOpen, setMobileDockOpen] = useState(false);
+  const [view, setView] = useState<'home' | 'workspace'>('home');
   const fileInputRef = useRef<HTMLInputElement>(null);
+
+  const openToolWorkspace = (toolId: ToolId) => {
+    setActiveTool(toolId);
+    setView('workspace');
+  };
 
   const openFilePicker = (accept?: string, multiple?: boolean) => {
     const input = fileInputRef.current;
@@ -51,20 +58,22 @@ export function App() {
   }, [setCommandPaletteOpen, undo, redo]);
 
   return (
-    <div className="h-screen w-screen flex flex-col overflow-hidden surface-app text-primary">
-      <TopBar onToggleMobileDock={() => setMobileDockOpen((v) => !v)} />
-
-      <div className="flex-1 min-h-0 flex flex-col lg:flex-row overflow-hidden">
-        <ToolDock
-          mobileOpen={mobileDockOpen}
-          onCloseMobile={() => setMobileDockOpen(false)}
+    <>
+      {view === 'home' ? (
+        <HomeDirectory
+          onSelectTool={openToolWorkspace}
           onOpenFilePicker={openFilePicker}
         />
+      ) : (
+        <div className="h-screen w-screen flex flex-col overflow-hidden surface-app text-primary">
+          <TopBar onBackToHome={() => setView('home')} />
 
-        <MainStage onOpenFilePicker={openFilePicker} />
-
-        <Inspector onOpenFilePicker={openFilePicker} />
-      </div>
+          <div className="flex-1 min-h-0 p-3 sm:p-4 max-w-[1600px] w-full mx-auto flex flex-col lg:flex-row gap-4 overflow-hidden">
+            <MainStage onOpenFilePicker={openFilePicker} />
+            <Inspector onOpenFilePicker={openFilePicker} />
+          </div>
+        </div>
+      )}
 
       <input
         ref={fileInputRef}
@@ -77,9 +86,9 @@ export function App() {
         }}
       />
 
-      <CommandPalette />
+      <CommandPalette onSelectTool={openToolWorkspace} />
       <ShareModal />
-    </div>
+    </>
   );
 }
 

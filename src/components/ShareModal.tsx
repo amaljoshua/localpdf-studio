@@ -8,7 +8,10 @@ export function ShareModal() {
 
   if (!isShareModalOpen) return null;
 
-  const shareUrl = typeof window !== 'undefined' ? window.location.origin + window.location.pathname : '';
+  const shareUrl =
+    typeof window !== 'undefined'
+      ? window.location.origin + window.location.pathname
+      : '';
 
   const handleCopy = async () => {
     try {
@@ -37,16 +40,20 @@ export function ShareModal() {
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-      <div className="w-full max-w-md rounded-xl surface-panel border border-strong shadow-2xl p-5 space-y-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-xs">
+      <div className="w-full max-w-md rounded-2xl surface-panel border border-strong shadow-2xl p-5 space-y-4">
         <div className="flex items-start justify-between">
           <div className="flex items-center gap-2.5">
-            <div className="w-9 h-9 rounded-lg bg-indigo-500/15 border border-indigo-500/30 flex items-center justify-center">
-              <Share2 className="w-4 h-4 text-indigo-400" />
+            <div className="w-9 h-9 rounded-lg bg-[#10B981]/15 border border-[#10B981]/30 flex items-center justify-center">
+              <Share2 className="w-4 h-4 text-[#10B981]" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-primary">Share LocalPDF Studio</h3>
-              <p className="text-xs text-muted">Zero-login, unlimited client-side PDF tools</p>
+              <h3 className="text-sm font-semibold text-primary">
+                Share LocalPDF Studio
+              </h3>
+              <p className="text-xs text-secondary">
+                Zero-login, unlimited client-side PDF tools
+              </p>
             </div>
           </div>
           <button
@@ -58,8 +65,8 @@ export function ShareModal() {
           </button>
         </div>
 
-        <div className="p-3 rounded-lg bg-emerald-500/10 border border-emerald-500/20 flex items-center gap-2.5 text-xs text-emerald-300">
-          <ShieldCheck className="w-4 h-4 shrink-0 text-emerald-400" />
+        <div className="p-3 rounded-xl bg-[#10B981]/12 border border-[#10B981]/25 flex items-center gap-2.5 text-xs text-primary">
+          <ShieldCheck className="w-4 h-4 shrink-0 text-[#10B981]" />
           <span>100% Local Processing • Works Offline (PWA) • No Daily Limits</span>
         </div>
 
@@ -73,9 +80,13 @@ export function ShareModal() {
           <button
             type="button"
             onClick={handleCopy}
-            className="px-3 py-2 rounded-lg bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-medium flex items-center gap-1.5"
+            className="px-3 py-2 rounded-lg bg-[#10B981] hover:bg-[#059669] text-zinc-950 text-xs font-semibold flex items-center gap-1.5"
           >
-            {copied ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            {copied ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <Copy className="w-3.5 h-3.5" />
+            )}
             {copied ? 'Copied' : 'Copy'}
           </button>
         </div>

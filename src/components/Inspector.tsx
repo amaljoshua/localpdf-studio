@@ -7,15 +7,17 @@ import {
   Loader2,
   Play,
   RotateCw,
+  Share2,
   ShieldAlert,
 } from 'lucide-react';
 import { useState } from 'react';
-import { CATEGORY_MAP, TOOLS, TOOL_MAP } from '../data/tools';
+import { TOOLS, TOOL_MAP } from '../data/tools';
 import { downloadOutput } from '../engines/runTool';
 import { useStudioStore } from '../store/useStudioStore';
 import type { ToolId } from '../types/pdf';
 import { formatBytes, formatDeltaPercent } from '../utils/format';
 import { SignatureCreator } from './SignatureCreator';
+import { CATEGORY_VISUALS } from './toolVisuals';
 
 interface InspectorProps {
   onOpenFilePicker: (accept?: string, multiple?: boolean) => void;
@@ -53,12 +55,13 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
     lastOutput,
     processCurrentTool,
     continueWithOutput,
+    setShareModalOpen,
   } = useStudioStore();
 
   const [chainTarget, setChainTarget] = useState<ToolId>('compress');
 
   const toolMeta = TOOL_MAP[activeTool];
-  const catMeta = CATEGORY_MAP[toolMeta.category];
+  const visual = CATEGORY_VISUALS[toolMeta.category];
   const activePages = pages.filter((p) => !p.deleted);
   const currentPage = activePages.find((p) => p.id === activePageId) ?? activePages[0];
   const currentOverlays = currentPage ? overlays[currentPage.id] ?? [] : [];
@@ -83,15 +86,15 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
       : 'Process & Download';
 
   return (
-    <aside className="w-full lg:w-[296px] shrink-0 border-t lg:border-t-0 lg:border-l border-subtle surface-panel flex flex-col overflow-hidden max-h-[42vh] lg:max-h-full">
-      <div className="px-4 py-2.5 border-b border-subtle flex items-center justify-between gap-2">
+    <aside className="w-full lg:w-[30%] min-h-0 rounded-2xl surface-panel border border-subtle flex flex-col overflow-hidden shadow-sm max-h-[45vh] lg:max-h-full">
+      <div className="px-4 py-3 border-b border-subtle flex items-center justify-between gap-2">
         <span className="text-[11px] font-bold uppercase tracking-wider text-secondary">
-          Inspector
+          Tool Settings
         </span>
         <span
-          className={`text-[10.5px] font-semibold px-2 py-0.5 rounded-full border truncate ${catMeta.accentBg} ${catMeta.accentText} ${catMeta.accentBorder}`}
+          className={`text-[10.5px] font-semibold px-2.5 py-0.5 rounded-full border truncate ${visual.badgeClass}`}
         >
-          {toolMeta.name}
+          {visual.label} • {toolMeta.name}
         </span>
       </div>
 
@@ -1089,12 +1092,12 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
         )}
       </div>
 
-      {/* Footer: Error, Progress, CTA & Output Chaining */}
-      <div className="p-4 border-t border-subtle space-y-3 bg-slate-950/20">
+      {/* Footer: Error, Progress, CTA, Share & Output Chaining */}
+      <div className="p-4 border-t border-subtle space-y-3 surface-elevated/40">
         {error && (
           <div
             onClick={clearError}
-            className="p-2.5 rounded-lg bg-rose-500/15 border border-rose-500/40 text-rose-300 text-[11px] flex items-start gap-2 cursor-pointer"
+            className="p-2.5 rounded-lg bg-[#F43F5E]/15 border border-[#F43F5E]/40 text-[#F43F5E] text-[11px] flex items-start gap-2 cursor-pointer"
           >
             <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
             <span>{error}</span>
@@ -1109,31 +1112,43 @@ export function Inspector({ onOpenFilePicker }: InspectorProps) {
             </div>
             <div className="w-full h-1.5 rounded-full surface-elevated overflow-hidden">
               <div
-                className="h-full bg-indigo-500 transition-all duration-200"
+                className="h-full bg-[#10B981] transition-all duration-200"
                 style={{ width: `${processing.progress}%` }}
               />
             </div>
           </div>
         )}
 
-        <button
-          type="button"
-          disabled={!canRun || processing.active}
-          onClick={() => processCurrentTool(true)}
-          className="w-full py-2.5 px-4 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-40 disabled:pointer-events-none text-white text-xs font-semibold flex items-center justify-center gap-2 shadow-lg shadow-indigo-950/30 transition-colors"
-        >
-          {processing.active ? (
-            <>
-              <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Processing locally...</span>
-            </>
-          ) : (
-            <>
-              <Play className="w-3.5 h-3.5 fill-current" />
-              <span>{ctaLabel}</span>
-            </>
-          )}
-        </button>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={!canRun || processing.active}
+            onClick={() => processCurrentTool(true)}
+            className="flex-1 py-2.5 px-4 rounded-xl bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-950 disabled:opacity-40 disabled:pointer-events-none text-xs font-semibold flex items-center justify-center gap-2 shadow-sm transition-colors"
+          >
+            {processing.active ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Processing...</span>
+              </>
+            ) : (
+              <>
+                <Play className="w-3.5 h-3.5 fill-current" />
+                <span>{ctaLabel}</span>
+              </>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setShareModalOpen(true)}
+            title="Share Tool"
+            className="py-2.5 px-3 rounded-xl surface-elevated border border-subtle hover:border-strong text-xs font-semibold text-primary flex items-center gap-1.5 transition-colors shrink-0"
+          >
+            <Share2 className="w-3.5 h-3.5 text-secondary" />
+            <span className="hidden xl:inline">Share Tool</span>
+          </button>
+        </div>
 
         {lastOutput && (
           <div className="p-3 rounded-xl surface-elevated border border-emerald-500/30 space-y-2.5">
